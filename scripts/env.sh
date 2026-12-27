@@ -1,5 +1,12 @@
 # Source from the repository root. Keep caches and downloads on project storage.
 export DUPLEX_ROOT="${DUPLEX_ROOT:-$PWD}"
+# Mark runtime descendants, including detached CUDA workers that rename themselves.
+# Never mark an interactive shell or the shared tmux server launched by stack.sh.
+case "${0##*/}" in
+    model.sh|voice.sh|recognizer.sh|geometry.sh|console.sh|bench.sh|official.sh|webcheck.sh|stopping.sh|challenge.sh)
+        export DUPLEX_JOB_ROOT="$(pwd -P)"
+        ;;
+esac
 export DUPLEX_LOCAL="${DUPLEX_LOCAL:-$DUPLEX_ROOT/.local}"
 export XVI_REPO="${XVI_REPO:-$DUPLEX_LOCAL/src/xvinavbench}"
 export XVI_HOME="${XVI_HOME:-$DUPLEX_LOCAL/data/XVI-Home10}"

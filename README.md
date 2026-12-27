@@ -23,6 +23,8 @@ bash scripts/console.sh url
 
 整个流程可以只用键盘。语音为可选通道，`bash scripts/stack.sh up` 可以补齐全部服务。另一浏览器可只读观察，交互控制端失联后触发暂停，独立评测继续运行。
 
+**停止项目并释放显存**。先用 `bash scripts/kill.sh --dry-run` 查看本项目进程和各卡占用，执行 `bash scripts/kill.sh` 停止服务、仿真、批跑及其子进程。进行中的任务也会中断。详见[停止与显存核对](docs/operations.md#停止与显存核对)。
+
 登录后可直接[回放 #288 的文字改道](http://127.0.0.1:7861/#n=288&run=20261227-082037-dcdb9f70)。机器人收到「过去看看」，再次确认门边开关后恢复原任务，SDK 得分 1/1。在「任务图」点击帧号，选择「双帧对照」核对模型标记。复测靠近距离需要 `depth` 服务。
 
 [出发前指令预览](artifacts/verification/web/opening.png) · [全屏文字交互](artifacts/verification/web/fullscreen-text.png) · [窄屏版](artifacts/verification/web/fullscreen-text-mobile.png) · [观察与近景对照](artifacts/verification/web/delivery/evidence-pair.png)
