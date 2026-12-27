@@ -1,0 +1,4 @@
+[
+  {"after_action":1,"offset_ms":80,"command":{"text":"现在要去哪儿？","event_id":"t235-status"},"expect":"query"},
+  {"after_action":2,"offset_ms":100,"command":{"text":"完成后回到起点。","event_id":"t235-after"},"expect":"append"}
+]

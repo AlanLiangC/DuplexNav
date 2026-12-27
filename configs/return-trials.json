@@ -1,0 +1,16 @@
+{
+  "description": "Keep the original task. After the first submitted walk, queue a return to the earliest camera location. No map or scoring feedback. Compare six open development examples across two frozen policies.",
+  "episodes": [1, 87, 88, 89, 235, 288],
+  "profile": "duplex_spatial",
+  "seed": 42,
+  "arc_limit_m": 0.55,
+  "condition": {
+    "after_action": 1,
+    "after_walk": 1,
+    "offset_ms": 100,
+    "expect": "append",
+    "command": { "text": "完成后回到起点。", "event_id": "queue-home" }
+  },
+  "report": "Final horizontal displacement and orientation vs first SDK pose, only after execution. Record the number within 0.50 m with a confirmed home STOP for all selected trials. Not an official score.",
+  "threshold_m": 0.5
+}

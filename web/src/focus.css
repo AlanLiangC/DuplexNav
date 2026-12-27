@@ -1,0 +1,298 @@
+.focus-controls {
+  display: flex;
+  position: absolute;
+  z-index: 4;
+  align-items: center;
+  gap: 6px;
+  margin: 0 auto;
+  left: 0;
+  right: 0;
+  width: min(430px, calc(100% - 24px));
+  border: 1px solid #a7d9ff38;
+  border-radius: 18px;
+  box-shadow: 0 7px 32px #03091166;
+  background: #09101cec;
+  backdrop-filter: blur(16px);
+  padding: 8px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  animation: appear 140ms ease-out;
+}
+.focus-controls.floating {
+  display: none;
+  position: fixed;
+  z-index: 12;
+  top: max(6px, env(safe-area-inset-top));
+  bottom: auto;
+  width: min(382px, calc(100% - 12px));
+}
+.focus-controls .primary {
+  height: 40px;
+  gap: 7px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+.focus-controls .icon-button {
+  width: 40px;
+  height: 40px;
+}
+.focus-controls .icon-button.mint-btn {
+  background: #64f3d524;
+  color: var(--mint);
+}
+.focus-state > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+}
+.focus-state > div > span {
+  font: 13px var(--mono);
+  color: var(--muted);
+}
+.focus-state small {
+  display: block;
+  font-size: 11px;
+  color: var(--mint);
+  margin-top: 3px;
+}
+.in-view .focus-state {
+  padding-left: 8px;
+}
+.focus-captions {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  width: min(70vw, 560px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 15px;
+  border-radius: 11px;
+  line-height: 1.5;
+  text-align: center;
+  background: #070c14dc;
+  overflow-wrap: anywhere;
+  font-size: clamp(14px, 1.35vw, 18px);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.focus-captions b {
+  color: var(--mint);
+  font-size: 0.85em;
+  padding-right: 6px;
+}
+.camera:fullscreen .toast {
+  top: max(12px, env(safe-area-inset-top));
+  bottom: auto;
+}
+@media (max-width: 1000px) {
+  body:not(:has(dialog[open])) .focus-controls.floating {
+    display: flex;
+  }
+  body:has(.focus-controls.floating) .workspace.active-run + .toast {
+    top: calc(78px + env(safe-area-inset-top));
+    bottom: auto;
+  }
+  .camera:fullscreen .toast {
+    top: calc(58px + env(safe-area-inset-top));
+  }
+  .camera:fullscreen:has(.focus-controls) .hud-bottom {
+    bottom: calc(94px + env(safe-area-inset-bottom));
+  }
+  .camera:fullscreen:has(.focus-captions) .hud-bottom {
+    bottom: calc(182px + env(safe-area-inset-bottom));
+  }
+  .focus-captions {
+    width: min(92vw, 510px);
+  }
+  .stage-card {
+    scroll-margin-top: 8px;
+  }
+}
+@media (max-width: 414px), (max-height: 470px) {
+  .focus-state > div > span {
+    display: none;
+  }
+  .focus-state > div {
+    font-size: 12px;
+    white-space: nowrap;
+    gap: 5px;
+  }
+  .focus-state small {
+    font-size: 10px;
+  }
+  .focus-controls {
+    gap: 4px;
+    padding: 5px;
+    border-radius: 14px;
+  }
+  .focus-controls .primary {
+    font-size: 13px;
+    padding: 0 10px;
+  }
+}
+@media (max-height: 470px) {
+  .camera:fullscreen:has(.focus-controls) .hud-bottom {
+    bottom: 76px;
+  }
+  .camera:fullscreen:has(.focus-captions) .hud-bottom > div:first-child {
+    display: none;
+  }
+  .camera:fullscreen:has(.focus-captions) .hud-bottom {
+    justify-content: flex-end;
+  }
+  .camera:fullscreen .focus-captions {
+    width: min(61vw, 470px);
+    -webkit-line-clamp: 2;
+  }
+}
+
+.focus-controls.in-view {
+  width: min(480px, calc(100% - 16px));
+}
+.quick-turn {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(570px, calc(100vw - 16px));
+  padding: 9px 12px 12px;
+  border: 1px solid #91d9ce52;
+  border-radius: 16px;
+  background: #0a101aed;
+  color: var(--ink);
+  font-size: 14px;
+  overflow: auto;
+  max-height: calc(100dvh - 142px);
+  box-shadow: 0 8px 36px #02061176;
+  backdrop-filter: blur(14px);
+}
+.quick-turn header,
+.quick-line,
+.quick-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.quick-turn header {
+  font-size: 13px;
+  padding: 0 0 8px 4px;
+}
+.quick-turn header > svg {
+  color: var(--mint);
+}
+.quick-turn header span {
+  color: var(--muted);
+  margin-left: auto;
+  font-size: 12px;
+}
+.quick-turn header .icon-button {
+  width: 28px;
+  height: 28px;
+}
+.quick-line {
+  align-items: flex-start;
+  line-height: 1.55;
+  overflow: auto;
+  max-height: 14vh;
+  overflow-wrap: anywhere;
+  margin: 0 4px 10px;
+}
+.quick-line b {
+  font-size: 12px;
+  line-height: 22px;
+  flex: none;
+  color: var(--mint);
+}
+.quick-field {
+  padding: 4px 5px 4px 8px;
+  background: #060a10;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.quick-field:focus-within {
+  border-color: #55c3ae99;
+}
+.quick-field select {
+  border: none;
+  color: var(--aqua);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  background: #07101b;
+}
+.quick-field textarea {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.5;
+  resize: none;
+  border: 0;
+  background: transparent;
+  padding: 6px 0;
+  color: var(--bright);
+}
+.quick-field textarea:focus-visible {
+  outline: none;
+}
+.quick-field .icon-button {
+  width: 35px;
+  height: 35px;
+  background: var(--mint);
+  color: #072019;
+}
+.quick-field .icon-button:disabled {
+  background: #25323c;
+  color: var(--muted);
+}
+.camera:fullscreen:has(.quick-turn) .hud-bottom {
+  bottom: calc(280px + env(safe-area-inset-bottom));
+}
+@media (max-width: 415px) {
+  .in-view .focus-state {
+    padding-left: 2px;
+  }
+  .in-view.focus-controls .icon-button {
+    width: 34px;
+  }
+  .quick-turn {
+    padding: 6px 7px 8px;
+  }
+  .quick-field {
+    gap: 5px;
+  }
+  .quick-field textarea {
+    font-size: 16px;
+  }
+  .quick-field select {
+    font-size: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .in-view .focus-state .dot,
+  .in-view .focus-state small {
+    display: none;
+  }
+  .in-view .focus-state > div {
+    font-size: 11px;
+  }
+  .in-view.focus-controls .primary {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
+@media (max-height: 560px) {
+  .camera:fullscreen:has(.quick-turn) .hud-bottom {
+    display: none;
+  }
+  .quick-turn {
+    padding: 4px 8px 8px;
+  }
+  .quick-turn header {
+    padding-bottom: 4px;
+  }
+  .quick-turn .quick-line {
+    margin-bottom: 5px;
+    max-height: 11vh;
+  }
+}

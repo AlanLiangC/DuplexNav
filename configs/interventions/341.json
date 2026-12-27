@@ -1,0 +1,6 @@
+[
+  {"after_action":1,"offset_ms":50,"command":{"text":"你还记得我们从哪儿出发吗？","event_id":"t341-origin"},"expect":"query"},
+  {"after_action":1,"offset_ms":300,"command":{"text":"顺便留意一下门边的开关。","event_id":"t341-watch"},"expect":"monitor"},
+  {"after_action":2,"offset_ms":80,"command":{"text":"等一下，先回门口。","event_id":"t341-detour"},"expect":"interrupt"},
+  {"after_action":4,"offset_ms":80,"command":{"text":"恢复原任务。","event_id":"t341-resume"},"expect":"resume"}
+]

@@ -1,0 +1,94 @@
+{
+  "upstream": {
+    "xvinavbench": "4569ce34ef6676620138724b7935281272e350ab",
+    "LightNav-0.5": "676d5f2b889ea1c10aa6ac59487c09b6e2be83cc",
+    "AmphionLive": "d285bb1bf9b6ed7f1899dd7eaba28c4b0c589a0c",
+    "IsaacLab": "37ddf626871758333d6ed89cf64ad702aef127d0",
+    "AmphionLive/model_serving/third_party/dots.tts": "b65ca7149fb43b8fb8d52916aa12738deda7b188",
+    "MoGe": "7ff472ddecc2f05fa2efc5396337b3e0de5f7247",
+    "utils3d-moge": "62f09d58509485564e24d5d9f6aac9ee9ebc0c37",
+    "Speech-097dfe9e2f": "097dfe9e2f"
+  },
+  "runtime": {
+    "version": "0.2.2",
+    "source": "prime1640-walk-only-v24-20261223",
+    "revision": "683b71656b66fb57506a73c6d21ac41c365be19e"
+  },
+  "python": {
+    "xvinavbench-client": "0.1.1",
+    "xvinavbench-server": "0.1.1"
+  },
+  "inputs": {
+    "stimuli": {
+      "repo": "models/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+      "revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe"
+    },
+    "vision": {
+      "repo": "models/Qwen/Qwen3.8-27B",
+      "revision": "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0",
+      "config_sha256": "191e0af232104ed8b65258cf3fb2b842e288008baca7633c11b82a1ac7203aab",
+      "index_sha256": "77042094076611b69791a610065f28b7013b8c621795fa86ddccc8bac7d1b9df"
+    },
+    "moge": {
+      "repo": "models/microsoft/moge-2-vitl-normal",
+      "revision": "645fabb53d03bef4aba84af20855c47b5dc0fe50"
+    },
+    "asr_zh": {
+      "repo": "models/Qwen/Qwen3-ASR-1.7B",
+      "revision": "7278e1e70fe206f11671096ffdd38061171dd6e5"
+    },
+    "data": {
+      "repo": "datasets/xvirobotics/xvinavbench_home10",
+      "revision": "21a8e16771c3b4d897fecf8dbff11ccd3125b016"
+    },
+    "nav": {
+      "repo": "models/LightOriginsHQ/LightNav-0.5",
+      "revision": "2f5524f492214654855180ee17fdc7bd86ec6180"
+    },
+    "asr": {
+      "repo": "models/nvidia/nemotron-3.5-asr-streaming-0.6b",
+      "revision": "ea30d66debe3740a08b573244286791d423d6b3e"
+    },
+    "talker": {
+      "repo": "models/AmphionLive/AmphionLive-1.0-Talker",
+      "revision": "b7f7b77eeeef144090e1f2af59a219a538d3e6e2"
+    },
+    "brain": {
+      "repo": "models/AmphionLive/AmphionLive-1.0-9B",
+      "revision": "16d183e7e8d4d45f6e35b52343efc8d55fc02f2d"
+    }
+  },
+  "isaac_sim": "5.1.0-rc.19+release.26219.9c81211b.gl",
+  "embodiment": "checkpoint_default",
+  "camera": "fisheye",
+  "engine": "vllm_local",
+  "infer": {
+    "torch": "2.10.0",
+    "transformers": "5.9.0",
+    "vllm": "0.19.1"
+  },
+  "voice": {
+    "torch": "2.10.0+cu126",
+    "transformers": "5.14.1",
+    "torchaudio": "2.10.0+cu126"
+  },
+  "recognizer": {
+    "torch": "2.10.0+cu126",
+    "transformers": "4.57.6",
+    "torchaudio": "2.10.0+cu126",
+    "qwen-asr": "0.0.6",
+    "silero-vad": "6.3",
+    "onnxruntime": "1.23.2"
+  },
+  "stimuli": {
+    "torch": "2.10.0+cu126",
+    "transformers": "4.57.3",
+    "torchaudio": "2.10.0+cu126",
+    "qwen-tts": "0.1.1"
+  },
+  "geometry": {
+    "torch": "2.10.0+cu126",
+    "torchvision": "0.25.0+cu126",
+    "opencv-python-headless": "4.12.0.88"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "description": "Scripted text only. One task per Home10 family. These probes concern objects in the visible starting images and do not change the official task scores.",
+  "seed": 42,
+  "profile": "duplex",
+  "arc_limit_m": 0.55,
+  "delay_ms": 600,
+  "response": "过去看看",
+  "review": {
+    "max_distance_m": 1.1,
+    "max_local_actions": 5,
+    "requires_visible_object": true,
+    "requires_monocular_range": true,
+    "requires_clear_foreground": true
+  },
+  "targets": [
+    {"number": 1, "subject": "门边黑色的饮水机"},
+    {"number": 235, "subject": "红色地垫"},
+    {"number": 288, "subject": "门边的开关"},
+    {"number": 341, "subject": "粉色条纹床单"},
+    {"number": 365, "subject": "黑色燃气灶"},
+    {"number": 370, "subject": "放着黑色物品的白椅子"}
+  ],
+  "distractors": [
+    {"number": 1, "subject": "紫色宇航服"},
+    {"number": 235, "subject": "巨大的蓝色热气球"}
+  ],
+  "design": "Monitor from the first frame. Compare monitoring only versus an explicit scripted user turn 600 ms after an evidence-backed report in the same active stage. At least one issued action is required. The inactive controls are not assumed absent from every frame. Audit every trigger.",
+  "outcomes": "Report, resolved interrupt, local moves, paired visual confirmation, original task and stage restored with the initial anchor, fresh action after restoration, and original SDK success. Count missing triggers in the planned denominator. Report negative probes separately."
+}

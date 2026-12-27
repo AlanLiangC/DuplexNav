@@ -1,0 +1,4 @@
+[
+  {"after_action":2,"offset_ms":40,"command":{"text":"等一下。","event_id":"t288-hold"},"expect":"hold"},
+  {"after_action":2,"offset_ms":3200,"command":{"text":"嗯，继续。","event_id":"t288-resume"},"expect":"resume"}
+]

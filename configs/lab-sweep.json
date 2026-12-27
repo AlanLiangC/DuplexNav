@@ -1,0 +1,33 @@
+{
+  "label": "lab-ablation",
+  "seed": 42,
+  "profile": "duplex",
+  "panel": [1, 235, 288, 341, 365, 370],
+  "interruption": {
+    "arc_limits": [0.25, 0.55, 0.9],
+    "after_walks": [1, 3],
+    "issue_ms": 80,
+    "held_ms": 700
+  },
+  "routing": {
+    "after_actions": [1, 3],
+    "utterances": ["现在要去哪儿？", "嗯，谢谢。"],
+    "truth": ["query", "ack"],
+    "positive_after": 4,
+    "issue_ms": 80,
+    "held_ms": 700
+  },
+  "recovery": {
+    "numbers": [235, 236, 237, 238, 239, 240],
+    "min_stage": 2,
+    "issue_ms": 120,
+    "held_ms": 700
+  },
+  "notes": [
+    "All arms use the unchanged public task and seed. The scheduler sees only submitted actions, its own current stage and motion state.",
+    "Arc: interrupt the first and third accepted path with the same text. Resume 700 ms after HELD. Count triggers not reached separately.",
+    "Routing: play the same two non-commands and one real stop. Contrast normal routing with an explicit extra hold and release for each non-command.",
+    "Recovery: during stage two, pause once, then either resume or submit the entire original instruction as a replacement. Use all six task IDs in original success denominators.",
+    "No voice, maps, labels or SDK stage feedback. All arms are isolated lab runs. Timing includes simulator wall time and shared device contention."
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "description": "Home10 development ablation. No user inputs. Include every public multi, backtracking and all_region episode without filtering on success or on the parser's output.",
+  "release": "home10_dev_20261222_reviewed400_v9",
+  "families": {"multi": 53, "backtracking": 24, "all_region": 31},
+  "seed": 42,
+  "observer": "hybrid",
+  "arc_limit_m": 0.55,
+  "profile": "duplex",
+  "rules": {
+    "direct": "Full unmodified instruction, first decoded stop. Keep the same cycle and stagnation recovery, RGB stream and background observer.",
+    "staged": "Text-derived stages, return and coverage prompts, separate navigation sessions. Accept the first decoded stop per stage.",
+    "verified": "Keep the staged method, enable model and pointing disagreement checks, visual stop review and bounded approach."
+  },
+  "outcomes": ["SDK full success", "SDK partial score", "SDK failure after terminal STOP", "stall_timeout", "visual and navigation calls"],
+  "notes": "The staged arm includes prompt and session changes. Only staged versus verified isolates the stop verification bundle. No baseline was chosen from repeated attempts."
+}

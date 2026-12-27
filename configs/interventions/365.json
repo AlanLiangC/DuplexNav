@@ -1,0 +1,4 @@
+[
+  {"after_action":1,"offset_ms":80,"command":{"text":"哪里有清洁用品？请说说你看到的证据。","event_id":"t365-evidence"},"expect":"query"},
+  {"after_action":2,"offset_ms":100,"command":{"text":"看到清洁用品请告诉我。","event_id":"t365-watch"},"expect":"monitor"}
+]

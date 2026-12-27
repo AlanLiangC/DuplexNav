@@ -1,0 +1,4 @@
+[
+  {"after_action":1,"offset_ms":50,"command":{"text":"顺便留意一下沿途的门。","event_id":"t370-watch"},"expect":"monitor"},
+  {"after_action":3,"offset_ms":100,"command":{"text":"顺便留意一下沿途的门。","event_id":"t370-repeated"},"expect":"monitor"}
+]
