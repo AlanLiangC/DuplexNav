@@ -41,6 +41,7 @@ def source_files(root):
     for name in (
         "adapters",
         "adapters/xvi",
+        "adapters/abotn",
         "runtime",
         "nav",
         "brain",
@@ -437,7 +438,11 @@ def parse_numbers(value):
 
 
 def main():
-    p = argparse.ArgumentParser()
+    if sys.argv[1:2] == ["abotn"]:
+        from evaluation.abotn import main as abotn_main
+
+        return abotn_main(sys.argv[2:])
+    p = argparse.ArgumentParser(epilog="ABotN PointBench / POIBench: scripts/bench.sh abotn --help")
     p.add_argument("command", choices=["run", "resume", "worker", "report", "repeat"])
     p.add_argument("path", nargs="?", type=Path)
     p.add_argument("--mode", default="home10_eval", choices=list(Mode))

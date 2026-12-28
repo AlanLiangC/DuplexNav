@@ -97,6 +97,8 @@ def role(cwd, args, env, gpu):
         if path.name in LAUNCHERS and (marked or ROOT / ".local" in path.parents):
             return path.name
     if marked:
+        if path == ROOT / "adapters/abotn/render_worker.py":
+            return "worker"
         # Older workers may outlive their model server and rewrite their argv.
         if name.startswith(("VLLM::", "vllm::")) or path.name in {
             "owner_stream.py",

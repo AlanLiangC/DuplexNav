@@ -1,6 +1,6 @@
 import type { Command, Event as WireEvent, Mode, Profile, RunSpec } from './contracts'
 export type { Command, Mode, Profile, RunSpec }
-export type Page = 'desk' | 'library' | 'history' | 'compare'
+export type Page = 'desk' | 'library' | 'history' | 'compare' | 'abotn'
 export type Panel = 'conversation' | 'tasks' | 'events'
 export type Config = {
   mode: Mode

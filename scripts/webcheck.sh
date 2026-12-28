@@ -10,7 +10,8 @@ export SPEECH_DIR="${SPEECH_DIR:-$DUPLEX_ROOT/artifacts/verification/speech}"
 mkdir -p "$SCREENSHOTS"
 suite_file="$suite"
 case "$suite" in
-  console|device-check) ;;
+  console|device-check|abotn) ;;
+  abotn-live) export DUPLEX_ABOTN_LIVE=1; suite_file=abotn;;
   archives) export DUPLEX_ARCHIVES=1; suite_file=console;;
   isolated)
     export DUPLEX_RUNS="$DUPLEX_ROOT/artifacts/verification/isolated"
@@ -39,7 +40,7 @@ case "$suite" in
   disconnect) export DUPLEX_DISCONNECT=1;;
   rejoin) : "${DUPLEX_REJOIN:?Specify the ID of the interrupted 288 trial}";;
   capture) cd web; exec node tests/capture.mjs --more;;
-  *) echo "usage: bash scripts/webcheck.sh console|device-check|archives|isolated|live|spatial|preview|opening|typing|visit|evidence|focus|disconnect|speech|paired|mandarin|rejoin|capture" >&2; exit 2;;
+  *) echo "usage: bash scripts/webcheck.sh console|abotn|abotn-live|device-check|archives|isolated|live|spatial|preview|opening|typing|visit|evidence|focus|disconnect|speech|paired|mandarin|rejoin|capture" >&2; exit 2;;
 esac
 shift || true
 cd web

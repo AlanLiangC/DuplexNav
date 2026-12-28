@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 588" width="1120" height="588" role="img" aria-labelledby="title desc">
+  <title id="title">Home10 决策等待时间与 DuplexNav 同步视觉检查</title>
+  <desc id="desc">三种方案等待动作建议的中位数依次为 0.229、1.529 和 0.253 秒，P95 依次为 0.418、3.796 和 3.716 秒。DuplexNav 12.2% 的决策含同步视觉检查，这组决策占累计等待时间的 62.8%。</desc>
+  <defs>
+    <linearGradient id="surface" x2="0" y2="1">
+      <stop stop-color="#101c2a"/><stop offset="1" stop-color="#0a101b"/>
+    </linearGradient>
+    <g id="median"><circle r="7" fill="#5de3c2" stroke="#0b1420" stroke-width="2"/></g>
+    <g id="tail"><path d="M-9 0 0-9 9 0 0 9Z" fill="#8abfff" stroke="#0b1420" stroke-width="2"/></g>
+    <clipPath id="bars"><rect x="222" y="434" width="860" height="46" rx="7"/><rect x="222" y="507" width="860" height="46" rx="7"/></clipPath>
+    <style>
+      text{font:20px "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;fill:#e7f0fc}
+      .head{font-weight:700;font-size:25px}
+      .note{fill:#b2c7de;font-size:17px}
+      .num{font:600 21px "DejaVu Sans Mono",monospace;text-anchor:end}
+      .p50{fill:#5de3c2}.p95{fill:#8abfff}
+      .share{font-size:20px;font-weight:700;text-anchor:middle;fill:#0a1322}
+    </style>
+  </defs>
+  <rect width="1120" height="588" rx="22" fill="url(#surface)"/>
+  <text class="head" x="36" y="49">仿真驱动等待一次决策的时间</text>
+  <text class="note" x="1082" y="48" text-anchor="end">Home10 · 每组 400 局 · 单位为秒</text>
+  <!-- Linear time axis. Interval endpoints from docs/results/efficiency.json, 140 px/s. -->
+  <path stroke="#31435c" stroke-dasharray="4 4" d="M222 106V295 M362 106V295 M502 106V295 M642 106V295 M782 106V295"/>
+  <g text-anchor="middle">
+    <text class="note" x="222" y="95">0</text><text class="note" x="362" y="95">1</text><text class="note" x="502" y="95">2</text><text class="note" x="642" y="95">3</text><text class="note" x="782" y="95">4</text>
+  </g>
+  <use href="#median" x="876" y="88"/><text class="note p50" x="896" y="95">P50</text>
+  <use href="#tail" x="1020" y="88"/><text class="note p95" x="1040" y="95">P95</text>
+  <path stroke="#263b50" stroke-width="2" d="M222 141H782 M222 205H782 M222 269H782"/>
+  <path stroke="#7d9ebf" stroke-width="5" d="M254.02 141H280.51 M436.05 205H753.50 M257.37 269H742.29"/>
+  <text x="36" y="148">LightNav</text>
+  <use href="#median" x="254.02" y="141"/><use href="#tail" x="280.51" y="141"/>
+  <text class="num p50" x="936" y="148">0.229</text><text class="num p95" x="1080" y="148">0.418</text>
+  <text x="36" y="212">加进度帧</text>
+  <use href="#median" x="436.05" y="205"/><use href="#tail" x="753.5" y="205"/>
+  <text class="num p50" x="936" y="212">1.529</text><text class="num p95" x="1080" y="212">3.796</text>
+  <text x="36" y="276" font-weight="700">DuplexNav</text>
+  <use href="#median" x="257.37" y="269"/><use href="#tail" x="742.29" y="269"/>
+  <text class="num p50" x="936" y="276">0.253</text><text class="num p95" x="1080" y="276">3.716</text>
+  <path stroke="#30455e" d="M36 319H1082"/>
+  <text class="head" x="36" y="368">DuplexNav 的等待时间集中在哪些决策上？</text>
+  <rect x="748" y="352" width="16" height="16" rx="3" fill="#80bdff"/>
+  <text class="note" x="775" y="367">无同步检查</text>
+  <rect x="898" y="352" width="16" height="16" rx="3" fill="#c5a4ff"/>
+  <text class="note" x="925" y="367">有同步视觉检查</text>
+  <text class="note" x="36" y="404">按整次决策归组，等待时间包含导航、通信与同步复核等环节。</text>
+  <g clip-path="url(#bars)">
+    <rect x="222" y="434" width="860" height="119" fill="#c5a4ff"/>
+    <path fill="#80bdff" d="M222 434H977.14V480H222Z M222 507H542.21V553H222Z"/>
+  </g>
+  <text x="36" y="455">决策次数</text><text class="note" x="36" y="480">10,153 次</text>
+  <text class="share" x="599.57" y="464">87.8%</text><text class="share" x="1029.57" y="464">12.2%</text>
+  <text x="36" y="528">累计等待</text><text class="note" x="36" y="553">6,476.82 秒</text>
+  <text class="share" x="382.1" y="537">37.2%</text><text class="share" x="812.1" y="537">62.8%</text>
+</svg>

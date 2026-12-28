@@ -4,6 +4,12 @@
 
 这里的链接指向这台 GPU 主机的项目存储。除本说明外，运行数据、权重、预览、截图和原始记录均不随 Git 传输。`inventory.csv` 收录含有 DuplexNav `manifest.json` 的主运行、隔离测试、重建测试和复跑目录。`ended` 表示交互提前结束，仍可按目录检查原因。`running` 表示清单生成时尚未结束。请勿将不同模式、开发批次和重跑的成功数合并计算。
 
+## ABotN-Bench
+
+[固定 9 局](runs/abotn/abotn-pointnav-smoke-9/) · [逐局 CSV](runs/abotn/abotn-pointnav-smoke-9/results.csv) · [分集汇总](runs/abotn/abotn-pointnav-smoke-9/analysis.json) · [浏览器单局](runs/abotn/web-78a241195e34/) · [计分与复算](../docs/results/abotn.md)
+
+每个 `runs/abotn/<运行 ID>/<分集>/<场景>/<任务>/` 目录保存官方 `result.json`、前视 `playback.mp4`、执行位姿 `trajectory.csv`、请求与动作 `decisions.jsonl` 和运行时事件 `events.jsonl`。视频按 5 FPS 编排，含起始帧和每步执行后的帧。仅核验通过的批次可从 ABotN 页面下载。
+
 ## Home10 主对照
 
 | 运行 | 固定条件 | 产物 |

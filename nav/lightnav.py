@@ -165,9 +165,11 @@ class Navigator:
         self._next(frame, "")
         return True
 
-    def predict(self, frame: Frame) -> Prediction:
+    def predict(self, frame: Frame, *, point_goal: tuple[float, float] | None = None) -> Prediction:
+        # PointNav uses the same VLN-CE socket, with the current robot-relative goal on every frame.
+        instruction = self.instruction if point_goal is None else point_prompt(*point_goal)
         start = time.monotonic()
-        data = self._next(frame, self.instruction)
+        data = self._next(frame, instruction)
         rows = (data.get("actions") or {}).get("actions")
         if type(data.get("stop")) is not bool or not isinstance(rows, list) or not rows:
             raise ProtocolError("missing stop or actions.actions")
@@ -183,3 +185,9 @@ class Navigator:
             data.get("pointing"),
             data.get("timings_ms"),
         )
+
+
+def point_prompt(forward: float, left: float) -> str:
+    if not (math.isfinite(forward) and math.isfinite(left)):
+        raise ValueError("non-finite PointNav goal")
+    return f"Go to the point [{forward:.2f}, {left:.2f}, 0.00]."

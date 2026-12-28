@@ -12,6 +12,7 @@ from evaluation import runner
 from gateway.access import Lease
 from gateway.app import create_app
 from gateway.store import read_since, resume_offset
+from memory.journal import save
 
 ORIGIN = {"origin": "http://testserver"}
 OWNER = "browser-a-12345"
@@ -59,6 +60,49 @@ def test_unavailable_cannot_start_eval(app, monkeypatch):
         r = c.post("/v1/runs", headers={**ORIGIN, "x-duplex-tab": OWNER}, json=spec)
         assert r.status_code == 503 and "nav" in r.json()["detail"]
         assert not c.get("/v1/runs").json()["runs"]
+
+
+def test_abotn_visibility_and_media(app, monkeypatch):
+    async def disconnected(**kwargs):
+        return {"services": {"nav": False}}
+
+    monkeypatch.setattr(app.state.manager.health, "check", disconnected)
+    headers = {**ORIGIN, "x-duplex-tab": OWNER}
+    url = "/v1/abotn/runs"
+    detail = url + "/trial"
+    file = detail + "/poi/1/"
+    with TestClient(app) as c:
+        assert c.get(url).status_code == 401
+        assert c.get("/v1/abotn/catalog").status_code == 401
+        login(c)
+        assert c.get(url).json() == []
+        assert c.post(url, headers=headers, json=dict(split="poi", index=0)).status_code == 422
+        assert c.post(url, headers=headers, json=dict(split="other", index=1)).status_code == 422
+        spec = dict(split="poi", index=1)
+        assert c.post(url, headers=headers, json=spec).status_code == 503
+        root = runner.RUNS / "abotn/trial"
+        folder = root / "poi/scene/traj_1"
+        folder.mkdir(parents=True)
+        save(
+            root / "manifest.json",
+            dict(created="2026", selection=[dict(**spec, scene="scene", task="traj_1")]),
+        )
+        save(root / "status.json", dict(status="running"))
+        save(folder / "result.json", dict(success=True))
+        assert c.get(url).json()[0]["id"] == "trial"
+        assert c.get("/v1/runs").json()["runs"] == []
+        assert c.post(url, headers=headers, json=spec).status_code == 409
+        assert c.get(detail).status_code == 409
+        assert c.get(file + "result.json").status_code == 409
+        save(root / "status.json", dict(status="completed"))
+        save(root / "analysis.json", dict(scored=1))
+        (root / "results.csv").write_text("split,index,success\npoi,1,1\n")
+        (folder / "playback.mp4").symlink_to(root / "manifest.json")
+        assert c.get(detail).json()["rows"][0]["success"] == "1"
+        assert c.get(file + "result.json").json()["success"]
+        assert c.get(file + "playback.mp4").status_code == 404
+        assert c.get(file + "episode.sqlite").status_code == 404
+        assert c.get(detail + "/poi/2/result.json").status_code == 404
 
 
 def receive_until(ws, check):

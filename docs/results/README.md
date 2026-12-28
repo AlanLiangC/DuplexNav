@@ -1,6 +1,18 @@
 # DuplexNav 实测与局限
 
-[打开工作台](../../README.md) · [复现方法](../operations.md) · [结果与置信区间](home10.md) · [逐局表](episodes.csv) · [交互指标](interactions.md) · [本机原始记录](../../artifacts/README.md)
+[打开工作台](../../README.md) · [系统架构](../architecture.md) · [复现方法](../operations.md) · [结果与置信区间](home10.md) · [运行效率](efficiency.md) · [逐局表](episodes.csv) · [交互指标](interactions.md) · [本机原始记录](../../artifacts/README.md)
+
+## ABotN-Bench 闭环
+
+[PointBench 与 POIBench](abotn.md) 共有 628 条可选任务。三个分集各按编号抽取前 3 条，室外、室内和 POI 均为 3/3 成功，平均 SPL 依次为 80.52%、100%、100%。另通过浏览器完成 1 局 POI。评测使用每步更新的目标相对坐标，仅验证三组执行、评分与回放链路。[逐局记录](abotn-episodes.csv) · [打开回放](http://127.0.0.1:7861/#page=abotn&batch=abotn-pointnav-smoke-9&track=outdoor&case=3)
+
+## Home10 运行效率速览
+
+DuplexNav 用 6 个仿真工作进程完成 400 局，耗时 **2 小时 27 分 47 秒**。每小时平均评测 162.40 局、完整成功 41.41 局。单次导航请求 P95 为 450 ms，驱动等到完整动作建议的 P95 为 3.72 s。1,238 次带同步视觉检查的决策占决策总数的 12.2%，占累计等待的 62.8%。
+
+[![三组决策延迟和 DuplexNav 同步检查的等待占比](../assets/efficiency.svg)](efficiency.md)
+
+[运行效率报告](efficiency.md)给出三组批次吞吐、单局用时、决策分位数、文字确认与生效延迟、独立共载显存采样及[离线复核方法](efficiency.md#如何复核)。[JSON 快照](efficiency.json)可直接下载。
 
 ## 先试一条完整的文字交互
 
@@ -18,7 +30,7 @@
 
 ## Home10 的对照条件
 
-官方 Local Deployment 开放开发集 `home10_dev_20261222_reviewed400_v9`，XVI SDK 0.1.1，Isaac Sim 5.1 和 G1+。每组选择同一份 400 条原始指令，按官方顺序编号，种子 42，动作路径上限 0.55 m。评测策略无法读取真实位姿、深度、目标区域、事后分数或地图。估计轨迹限于本局。实验在同一套服务上分批运行，时延与共用 GPU 的其他进程有关。
+官方 Local Deployment 开放开发集 `home10_dev_20261222_reviewed400_v9`，XVI SDK 0.1.1，Isaac Sim 5.1 和 G1+。每组选择同一份 400 条原始指令，按官方顺序编号，种子 42，动作路径上限 0.55 m。评测策略无法读取真实位姿、深度、目标区域、事后分数或地图。估计轨迹限于本局。三组在同一套服务上运行，时间有重叠，工作进程数量与 GPU 共载情况会影响吞吐和延迟。
 
 - 决策帧版 LightNav 完整成功 15/400。加入进度帧后为 28/400，但总得分从 76/570 降至 69/570。控制步之间存在采样空档，不能宣称每 0.1 秒都有一张导航输入。
 - 加入阶段管理、视觉复核、停滞处理和记忆的 DuplexNav 完整成功 102/400。相对决策帧版本增加 21.75 个百分点，按场景配对重采样的 95% 区间为 16.47 到 27.71 个百分点。同题由失败变成功 92 局，由成功变失败 5 局。这个差异包含多项策略变化。

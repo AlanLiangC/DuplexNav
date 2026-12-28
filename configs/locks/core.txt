@@ -80,6 +80,7 @@ secretstorage==3.5.0
 soundfile==0.14.0
 starlette==1.11.2
 static-ffmpeg==3.0
+tqdm==4.70.2
 truststore==0.10.5
 twine==7.0.0
 typing-extensions==4.16.0

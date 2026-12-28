@@ -178,16 +178,16 @@ class Runtime:
             self.journal.snapshot(self.snapshot())
             self.gate.notify_all()
 
-    def observe(self, frame: Frame, *, decision: bool, feedback=None):
+    def observe(self, frame: Frame, *, decision: bool, feedback=None, terminal: bool = False):
         with self.gate:
             if self.state in {"ENDED", "FAILED"}:
                 return
-            change = self.memory.observe(frame, decision=decision)
+            change = self.memory.observe(frame, decision=decision or terminal)
             for key, monitor in self.monitors.items():
                 if not monitor.expired and frame.sim_time_s - monitor.since_s >= monitor.until_s:
                     monitor.expired = True
                     self.emit("monitor.expired", key=key, observations=monitor.observations.copy())
-            if decision:
+            if decision or terminal:
                 if self.in_flight:
                     old = self.in_flight
                     status = feedback or frame.previous_status or "unknown"
@@ -210,6 +210,11 @@ class Runtime:
                         status,
                     )
                 self.boundary = frame
+                if terminal:
+                    # A discrete evaluator returns the final pose without requesting another action.
+                    self.emit("observation.terminal")
+                    self.save()
+                    return
                 self.decision += 1
                 self.emit(
                     "observation.decision",

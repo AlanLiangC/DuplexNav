@@ -37,6 +37,11 @@ async def main():
     async with httpx.AsyncClient(base_url=origin + "/v1/", trust_env=False, timeout=10) as api:
         try:
             key = await verify_instance(api, folder)
+        except httpx.ConnectError:
+            raise SystemExit(
+                f"Cannot connect to DuplexNav at {origin}. "
+                "Run 'bash scripts/stack.sh up console' and retry."
+            ) from None
         except (httpx.HTTPError, OSError, RuntimeError) as exc:
             raise SystemExit(
                 f"DuplexNav at {origin} is not ready or has a different key ({type(exc).__name__})."

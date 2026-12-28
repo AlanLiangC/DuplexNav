@@ -35,6 +35,7 @@ const nav = [
   { id: 'library', name: '任务库', Icon: Library },
   { id: 'history', name: '运行记录', Icon: History },
   { id: 'compare', name: '结果对比', Icon: GitCompareArrows },
+  { id: 'abotn', name: 'ABotN', Icon: Box },
 ] as const
 
 export function Header({

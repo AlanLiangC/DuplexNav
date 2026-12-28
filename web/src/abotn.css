@@ -1,0 +1,343 @@
+.ab-page {
+  padding-bottom: 36px;
+}
+.ab-line,
+.ab-links,
+.ab-summary,
+.ab-page h2,
+.ab-page label,
+.ab-list button,
+.ab-splits button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ab-line {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ab-heading h1 {
+  font-size: 26px;
+  font-weight: 600;
+}
+.ab-page p,
+.ab-note,
+.ab-page small {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ab-page code,
+.ab-list small {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.ab-batch select {
+  max-width: min(365px, calc(100vw - 90px));
+  padding: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.ab-splits {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 22px 0 16px;
+}
+.ab-splits button {
+  padding: 15px 18px;
+  background: var(--panel);
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  justify-content: space-between;
+  font-weight: 550;
+}
+.ab-splits code {
+  color: var(--muted);
+  padding: 2px 7px;
+  background: var(--inset);
+  border-radius: 4px;
+}
+.ab-splits button[aria-pressed='true'] {
+  border-color: #42b49f;
+  background: linear-gradient(115deg, #143933, #11252a);
+  color: var(--mint);
+}
+.ab-layout {
+  display: grid;
+  grid-template-columns: minmax(247px, 24%) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+.ab-layout aside {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ab-layout label {
+  padding: 10px 12px 14px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.ab-layout input {
+  border: 0;
+  background: none;
+  width: 100%;
+  min-width: 0;
+}
+.ab-list {
+  height: 0;
+  min-height: 320px;
+  overflow-y: auto;
+  flex: auto;
+}
+.ab-list button {
+  width: 100%;
+  padding: 12px 10px;
+  text-align: left;
+  border-radius: 9px;
+  color: #c4d2e1;
+}
+.ab-list button code {
+  color: var(--muted);
+}
+.ab-list button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ab-list small {
+  display: block;
+  font-size: 11px;
+  margin-top: 2px;
+}
+.ab-list button:hover,
+.ab-splits button:hover {
+  background-color: var(--raised);
+}
+.ab-list button[aria-current] {
+  background: #183633;
+  color: var(--mint);
+}
+.ab-list button[aria-current] code,
+.ab-ok,
+.ab-summary b {
+  color: var(--mint);
+}
+.ab-layout article {
+  min-width: 0;
+  padding: 20px;
+  overflow: hidden;
+}
+.ab-page h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.ab-page h2 svg {
+  flex-shrink: 0;
+  color: var(--mint);
+}
+.ab-detail {
+  margin-bottom: 16px;
+}
+.ab-detail > div {
+  min-width: 0;
+}
+.ab-tip {
+  margin-bottom: 14px;
+  padding: 7px 10px;
+  background: #17212d;
+  border-radius: 7px;
+}
+.ab-tip code,
+.ab-end {
+  color: var(--aqua);
+}
+.ab-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 31%);
+  gap: 18px;
+  align-items: center;
+}
+.ab-film {
+  border-radius: 11px;
+  background: #070b10;
+  overflow: hidden;
+}
+.ab-film video {
+  width: 100%;
+  display: block;
+  max-height: min(58vh, 510px);
+  aspect-ratio: 9/8;
+}
+.ab-side {
+  padding: 5px 0;
+  min-width: 0;
+}
+.ab-side code,
+.ab-links a {
+  color: var(--aqua);
+}
+.ab-map {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background-color: var(--inset);
+  background-image: radial-gradient(#364358 0.65px, transparent 1px);
+  background-size: 14px 14px;
+}
+.ab-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+.ab-stats span,
+.ab-summary,
+.ab-links,
+.ab-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ab-stats b {
+  display: block;
+  font-family: var(--mono);
+  font-weight: 500;
+  margin-top: 4px;
+  font-size: 16px;
+}
+.ab-stats b:not(.ab-ok, .red) {
+  color: var(--bright);
+}
+.ab-links,
+.ab-summary {
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+}
+.ab-links a:hover {
+  text-decoration: underline;
+}
+.ab-summary {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+.ab-summary b {
+  font-family: var(--mono);
+}
+.ab-empty {
+  min-height: 350px;
+  background: radial-gradient(ellipse at center, #14282e, transparent 77%), var(--inset);
+  border: 1px dashed var(--edge);
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  text-align: center;
+  gap: 14px;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.ab-empty b {
+  font-weight: 500;
+  font-size: 16px;
+  color: var(--bright);
+}
+.ab-empty svg {
+  color: var(--mint);
+}
+@media (max-width: 1070px) {
+  .ab-grid {
+    grid-template-columns: 1fr;
+  }
+  .ab-side {
+    display: grid;
+    grid-template-columns: 40% 1fr;
+    gap: 6px 18px;
+    align-items: center;
+  }
+  .ab-map,
+  .ab-note {
+    grid-column: 1;
+  }
+  .ab-stats {
+    grid-area: 1/2/4/3;
+    margin: 0;
+  }
+  .ab-list {
+    max-height: 820px;
+  }
+}
+@media (max-width: 800px) {
+  .ab-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ab-layout aside {
+    padding: 6px;
+  }
+  .ab-list {
+    height: 132px;
+    min-height: 0;
+  }
+  .ab-list button {
+    padding: 6px 9px;
+  }
+  .ab-layout label {
+    padding: 6px 9px 9px;
+  }
+  .ab-splits {
+    gap: 5px;
+    margin: 14px 0;
+  }
+  .ab-splits button {
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 2px;
+    font-size: 12px;
+  }
+  .ab-layout article {
+    padding: 13px;
+  }
+  .ab-empty {
+    min-height: 200px;
+  }
+}
+@media (max-width: 550px) {
+  .ab-side {
+    display: block;
+  }
+  .ab-links,
+  .ab-summary {
+    gap: 10px;
+  }
+  .ab-summary {
+    justify-content: flex-start;
+  }
+  .ab-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 14px;
+    gap: 12px;
+  }
+  .ab-stats b {
+    font-size: 14px;
+  }
+}
+@media (max-width: 396px) {
+  .top-bar nav button {
+    font-size: 11px;
+    padding: 0 1px;
+  }
+  .ab-splits button {
+    font-size: 11px;
+  }
+}

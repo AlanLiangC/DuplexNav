@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 808" width="1160" height="808" role="img" aria-labelledby="title desc">
+  <title id="title">DuplexNav 运行架构</title>
+  <desc id="desc">浏览器通过 FastAPI 发送文本，语音可选。策略进程读写本局记忆，调用导航和视觉服务，并在提交前复核任务版本。XVI 驱动只下发一个动作或停止，将允许的观测交回策略。评分和录像进入归档。</desc>
+  <defs>
+    <linearGradient id="surface" x2="0" y2="1">
+      <stop stop-color="#101c2a"/><stop offset="1" stop-color="#0a101b"/>
+    </linearGradient>
+    <linearGradient id="focus" x2="1" y2="1">
+      <stop stop-color="#103635"/><stop offset="1" stop-color="#0e202c"/>
+    </linearGradient>
+    <marker id="go" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#5de3c2" d="M0 0 8 4 0 8 2 4Z"/></marker>
+    <marker id="back" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#80bdff" d="M0 0 8 4 0 8 2 4Z"/></marker>
+    <marker id="save" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#c5a4ff" d="M0 0 8 4 0 8 2 4Z"/></marker>
+    <style>
+      text{font:18px "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;fill:#c3d2e3}
+      .header{font-weight:700;font-size:29px;fill:#f4f9ff}
+      .title{font-weight:700;font-size:23px;fill:#f4f9ff}
+      .meta{font:600 16px "DejaVu Sans Mono",monospace;letter-spacing:1px;fill:#8fb4da}
+      .card{fill:#142133;stroke:#30455e;stroke-width:1.5}
+      .violet{fill:#c5a4ff}.mint{fill:#5de3c2}.blue{fill:#80bdff}
+      .line{fill:none;stroke-width:2.3}
+      .go{stroke:#5de3c2;marker-end:url(#go)}
+      .back{stroke:#80bdff;marker-end:url(#back)}
+      .save{stroke:#c5a4ff;stroke-dasharray:6 4;marker-end:url(#save)}
+      .label{font-size:17px;font-weight:500;text-anchor:middle}
+    </style>
+  </defs>
+  <rect width="1160" height="808" rx="22" fill="url(#surface)"/>
+  <text x="32" y="50" class="header">DuplexNav <tspan class="mint">/</tspan> 运行架构</text>
+  <g class="line">
+    <path d="M556 42h36" class="go"/><path d="M760 42h36" class="back"/><path d="M962 42h36" class="save"/>
+  </g>
+  <text x="606" y="48">控制与请求</text><text x="810" y="48">观测与响应</text><text x="1012" y="48">持久化</text>
+  <rect x="30" y="75" width="1100" height="52" rx="10" fill="#1a2c40"/>
+  <text x="52" y="108"><tspan class="mint" font-weight="700">启动</tspan><tspan dx="28">工作台或 CLI</tspan><tspan dx="28" class="mint">→</tspan><tspan dx="28">RunSpec 固定输入</tspan><tspan dx="28" class="mint">→</tspan><tspan dx="28">evaluation.runner 分片</tspan><tspan dx="28" class="mint">→</tspan><tspan dx="28">每个工作进程配独立策略进程</tspan></text>
+  <!-- Interaction -->
+  <g transform="translate(30 149)">
+    <rect class="card" width="300" height="146" rx="14"/>
+    <text x="20" y="30" class="meta">WEB · REACT</text>
+    <text x="20" y="63" class="title">浏览器工作台</text>
+    <text x="20" y="98">文本指令 · 任务图 · 证据帧</text>
+    <text x="20" y="126">WebRTC 直播 / JPEG 回退</text>
+  </g>
+  <g transform="translate(430 149)">
+    <rect class="card" width="300" height="146" rx="14"/>
+    <text x="20" y="30" class="meta">GATEWAY · 7861</text>
+    <text x="20" y="63" class="title">FastAPI 网关</text>
+    <text x="20" y="98">鉴权 · 控制租约 · 指令预览</text>
+    <text x="20" y="126">写入命令 · 推送事件与画面</text>
+  </g>
+  <g transform="translate(830 149)">
+    <rect class="card" width="300" height="146" rx="14" stroke-dasharray="6 5"/>
+    <text x="20" y="30" class="meta">AUDIO · 8765 / 8766</text>
+    <text x="20" y="63" class="title">语音服务（可选）</text>
+    <text x="20" y="98">AmphionLive 双工音频</text>
+    <text x="20" y="126">Qwen3-ASR 转写复核</text>
+  </g>
+  <!-- Policy -->
+  <g transform="translate(30 377)">
+    <rect class="card" width="300" height="166" rx="14"/>
+    <text x="20" y="30" class="meta violet">MEMORY</text>
+    <text x="20" y="64" class="title">局内记忆与证据</text>
+    <text x="20" y="101">起点 · 关键帧 · 中断位置</text>
+    <text x="20" y="133">阶段进度 · 观察记录 · 路线</text>
+  </g>
+  <g transform="translate(430 377)">
+    <rect width="300" height="166" rx="14" fill="url(#focus)" stroke="#5de3c2" stroke-width="2"/>
+    <text x="20" y="30" class="meta mint">POLICY · RUNTIME</text>
+    <text x="20" y="64" class="title">策略进程与任务调度</text>
+    <text x="20" y="101">任务图 · 暂停与恢复 · 复核</text>
+    <text x="20" y="133">核对版本和观测后提交动作</text>
+  </g>
+  <g transform="translate(830 377)">
+    <rect class="card" width="300" height="166" rx="14"/>
+    <text x="20" y="30" class="meta">INFERENCE</text>
+    <text x="20" y="64" class="title">模型服务</text>
+    <text x="20" y="96">LightNav 导航 · 8050</text>
+    <text x="20" y="122">Qwen 视觉复核 · 8060</text>
+    <text x="20" y="148">MoGe 深度（可选）· 8094</text>
+  </g>
+  <!-- Execution -->
+  <g transform="translate(30 625)">
+    <rect class="card" width="300" height="152" rx="14"/>
+    <text x="20" y="30" class="meta violet">ARTIFACTS</text>
+    <text x="20" y="64" class="title">逐局归档与回放</text>
+    <text x="20" y="100">事件 · SQLite · 证据帧</text>
+    <text x="20" y="129">轨迹 · SDK 评分 · MP4</text>
+  </g>
+  <g transform="translate(430 625)">
+    <rect class="card" width="300" height="152" rx="14"/>
+    <text x="20" y="30" class="meta">XVI DRIVER</text>
+    <text x="20" y="64" class="title">仿真驱动进程</text>
+    <text x="20" y="100">过滤观测 · 校验单个动作</text>
+    <text x="20" y="129">等待执行回执 · 导出结果</text>
+  </g>
+  <g transform="translate(830 625)">
+    <rect class="card" width="300" height="152" rx="14"/>
+    <text x="20" y="30" class="meta">XVI SDK · 0.1.1</text>
+    <text x="20" y="64" class="title">Isaac Sim 5.1 / G1+</text>
+    <text x="20" y="100">50 Hz 物理步 · 10 Hz 录像</text>
+    <text x="20" y="129">按原始任务独立评分</text>
+  </g>
+  <!-- Forward requests and return paths -->
+  <g class="line">
+    <path d="M332 208H426 M732 208H826" class="go"/>
+    <path d="M428 248H334 M828 248H734" class="back"/>
+    <path d="M548 297V373 M548 545V621" class="go"/>
+    <path d="M612 375V299 M612 623V547" class="back"/>
+    <path d="M428 446H334 M732 446H826" class="go"/>
+    <path d="M332 489H426 M828 489H734" class="back"/>
+    <path d="M180 545V621 M428 706H334" class="save"/>
+    <path d="M732 684H826" class="go"/><path d="M828 727H734" class="back"/>
+  </g>
+  <g>
+    <text x="380" y="198" class="label mint">交互</text><text x="380" y="273" class="label blue">事件流</text>
+    <text x="780" y="198" class="label mint">音频</text><text x="780" y="273" class="label blue">转写</text>
+    <text x="451" y="342" class="label mint">交互命令 / Feed</text><text x="700" y="342" class="label blue">状态与回执</text>
+    <text x="380" y="436" class="label mint">读写</text><text x="380" y="514" class="label blue">证据</text>
+    <text x="780" y="436" class="label mint">请求</text><text x="780" y="514" class="label blue">候选</text>
+    <text x="245" y="591" class="label violet">日志</text><text x="451" y="591" class="label mint">单动作 / STOP</text><text x="710" y="591" class="label blue">RGB 与执行状态</text>
+    <text x="380" y="696" class="label violet">导出</text>
+    <text x="780" y="674" class="label mint">执行</text><text x="780" y="752" class="label blue">反馈</text>
+  </g>
+</svg>

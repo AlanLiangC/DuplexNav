@@ -46,6 +46,12 @@ def entries(artifacts: Path):
             summary = load(run / "analysis.json", {})
             status = load(run / "status.json", {}).get("status", "missing")
             micro = summary.get("micro") or {}
+            if s["mode"] == "abotn":
+                micro = dict(
+                    selected=len(numbers),
+                    scored=summary.get("scored", 0),
+                    successful=sum(r["successful"] for r in summary.get("splits", {}).values()),
+                )
             rel = run.relative_to(artifacts)
             profile = s["policy_profile"]
             if micro and micro["selected"] != len(numbers):
@@ -57,9 +63,9 @@ def entries(artifacts: Path):
                 profile=profile,
                 stop_rule=s.get("stop_rule", "verified") if profile == "duplex" else "",
                 room_search=s.get("room_search", False) if profile == "duplex_spatial" else "",
-                seed=s["seed"],
+                seed=s.get("seed", ""),
                 arc_m=s["arc_limit_m"],
-                observer=s["observer"],
+                observer=s.get("observer", ""),
                 origin=m.get("repeated_from", {}).get("run_id", ""),
                 release=m["release"],
                 status=status,

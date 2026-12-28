@@ -2,6 +2,8 @@
 
 命令从项目根目录执行，示例按 Bash 编写。已有工作空间只需[打开工作台](../README.md#打开这台服务器的工作台)。重新部署使用新的 `DUPLEX_LOCAL`，无需改系统 Python 或全局缓存。
 
+[架构图与控制时序](architecture.md) · [运行效率与显存采样](results/efficiency.md) · [离线重算运行效率](#离线重算运行效率)
+
 ## 环境和授权
 
 实测环境为 Linux x86_64、驱动 595.71.05、8 张 L40S，每张 46,068 MiB。机器提供 `git`、`curl`、`tar`、`unzip`、`tmux`、`nvidia-smi`、Vulkan 驱动、`uv` 0.13.0、Node 26.13.1 和 npm 11.20.0。保留共享 GPU 和磁盘余量。启动时模型按配置选择物理 GPU，编号见后表。缺少设备时可以只启动所需组件。
@@ -87,6 +89,51 @@ bash scripts/stack.sh down
 脚本使用 Linux `/proc` 和 Python 3 标准库，按当前用户、脚本所在项目路径、启动入口和父子关系识别进程。新启动的服务会传递 `DUPLEX_JOB_ROOT`，方便识别更名或独立运行的子进程。脚本不会按端口、tmux 名称或显卡编号批量杀进程，也不会重置显卡或删除模型和历史结果。
 
 进程退出后，脚本通过 `nvidia-smi` 复查目标 PID 的计算显存。仍有残留时会打印 PID 并返回非零退出码。若驱动工具不可用，只能核对进程。其他用户、其他项目或宿主机上当前 PID 命名空间不可见的占用会保留。可再次运行 `--dry-run` 检查，重新启动用 `bash scripts/stack.sh up`。
+
+## 运行 ABotN-Bench
+
+本机沿用 `Projects/Code_World/AL_Walker/abotn_bench` 的分集配置与评测方式，直接读取其 `.eden` 环境中的 ABot-Navigation 上游 `ABotN-Bench` 分支，实测提交 `2a0aefb56f1e2d315bba924239e9e8ad9dca9d92`。项目核心环境负责评测和录像，3DGS 子进程复用 AL_Walker 的 Python 3.12、已编译 CUDA 扩展和场景。只需启动 LightNav。浏览器另需控制台，回放无需模型。此链路不启动 Isaac Sim、视觉问答或语音服务。
+
+```bash
+# 查看三组各自的前 3 条任务，检查全量地图和场景文件
+bash scripts/bench.sh abotn list --episodes 1-3
+bash scripts/bench.sh abotn run --all --dry-run
+
+# 启动模型和工作台，打印本机私有登录地址
+bash scripts/stack.sh up nav console
+bash scripts/console.sh url
+
+# 跑三个分集各前三条，省略 --name 则自动创建唯一 ID
+bash scripts/bench.sh abotn run --split all --episodes 1-3 --gpu 0
+```
+
+`--split` 可选 `outdoor`、`indoor`、`poi` 和 `all`。`--episodes 1,3-5` 在每个所选分集内按编号取任务。`run` 默认只跑每组第一条，`--all` 才会遍历所选分集。`--gpu` 选择一张物理渲染卡，默认 0，LightNav 默认使用 GPU 7。单个批次按场景串行执行，完成后自动释放渲染卡。
+
+```bash
+# 示例单局，运行名需唯一
+bash scripts/bench.sh abotn run --split poi --episodes 4 --name poi-check
+# 如果中途退出，在相同代码与资源环境下继续
+bash scripts/bench.sh abotn resume --name poi-check --gpu 0
+# 从本机已有的固定 9 局归档重新核验和汇总
+bash scripts/bench.sh abotn report --name abotn-pointnav-smoke-9
+```
+
+在 [ABotN 页面](http://127.0.0.1:7861/#page=abotn) 切换分集、选择任务并点击「评测此任务」。网页每次创建独立单局，CLI 批次也可以在此回放。`bash scripts/webcheck.sh abotn` 验证已归档的回放和窄屏布局。`bash scripts/webcheck.sh abotn-live` 会另外启动一次真实 POI 第 4 局。[闭环验证、录像与计分方式](results/abotn.md)
+
+### 更换 ABotN 资源路径
+
+同一目录结构可直接使用默认值。移动目录时，在运行命令和启动控制台前设置对应的绝对路径。`bootstrap.sh core` 安装 DuplexNav 核心依赖。AL_Walker 的外部渲染环境、地图和场景需另行准备，项目不会复制它们。
+
+| 环境变量 | 默认位置或用途 |
+|---|---|
+| `AL_WALKER_ROOT` | 与 `Active_Navigation` 同级的 `Code_World/AL_Walker`，需保留 `.eden/site-packages` 和 `.eden/abotn_bench/render-site` |
+| `ABOTN_REPO` | `$AL_WALKER_ROOT/.eden/abotn_bench/ABot-Navigation`，含 `abotn_evaluator` 与 `render_server` |
+| `ABOTN_DATASET_ROOT` | `Projects` 同级的 `Datasets/ABotN-PointBench/datasets`，含 `ABotN-PointBench/{Outdoor,Indoor}` 与 `ABotN-POIBench` |
+| `ABOTN_SCENES_ROOT` | `$AL_WALKER_ROOT/.eden/abotn_bench/scenes_unified`，每个场景需有 `gs/*/*.ply` |
+| `ABOTN_PYTHON` | AL_Walker 的 `.eden/python` 下与 CUDA 扩展匹配的 CPython 3.12.13 解释器 |
+| `ABOTN_GPU` | 选择渲染卡，网页未设置时使用 `DUPLEX_SIM_GPUS` 中的首卡 |
+
+评测输出位于 `$DUPLEX_RUNS/abotn/<运行 ID>/`。`status.json` 标明进度或失败原因，`evaluation.log` 和 `renderer.log` 分别记录评测器与渲染过程。渲染、模型连接或录像错误会中止批次，保留未发布尝试。排除故障后用 `resume` 继续。若已换用其他策略代码，请使用新的运行 ID。
 
 ## 复跑 Home10
 
@@ -350,6 +397,18 @@ python scripts/inventory.py
 ```
 
 `evaluation.stopping` 分开记录解码到的 STOP、切换到下一阶段的候选、提交给 SDK 的终止动作、停止但失败和停滞超时。任务完整成功率和累计得分都取自 SDK。`scripts/inventory.py` 只更新 `artifacts/inventory.csv`。冻结运行及原始报告保留在各自目录。
+
+### 离线重算运行效率
+
+在保有最初三组批跑、校验表、文字脚本和共载日志的工作空间执行。只读取记录，输出放在项目临时目录。无需开启模型、浏览器或 Isaac Sim。
+
+```bash
+source scripts/env.sh
+"$DUPLEX_LOCAL/envs/core/bin/python" -m scripts.efficiency > "$DUPLEX_LOCAL/tmp/efficiency.json"
+diff -u docs/results/efficiency.json "$DUPLEX_LOCAL/tmp/efficiency.json"
+```
+
+无差异表示与[已发布快照](results/efficiency.json)一致。更换数据目录时，用 `--runs` 指向 `home10_eval`，用 `--verification` 指向对应的复核目录。[统计口径和原始输入](results/efficiency.md#如何复核)列出所需文件。脚本按这批无重试记录设计，遇到缺局、重复尝试、文件校验或步号不一致时会报错。
 
 ### 复核语音回执
 

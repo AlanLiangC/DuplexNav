@@ -1,0 +1,271 @@
+{
+  "home10": {
+    "h10-lightnav-055-s42": {
+      "source_sha256": "0a89fe568b74deb14edf1cb4c8824e611aee0ee912b7c725efe2440cefd07b4d",
+      "start": "2026-12-27T03:13:32.705+00:00",
+      "end": "2026-12-27T04:56:44.126+00:00",
+      "worker_gpus": [
+        0,
+        1,
+        2,
+        3,
+        0,
+        1,
+        2,
+        3
+      ],
+      "elapsed_s": 6191.421,
+      "episodes": 400,
+      "successes": 15,
+      "episodes_per_h": 232.5799,
+      "successes_per_h": 8.7217,
+      "worker_s": {
+        "n": 400,
+        "mean": 96.5525,
+        "p50": 86.3455,
+        "p95": 192.0304,
+        "p99": 315.3665
+      },
+      "session_s": {
+        "n": 400,
+        "mean": 74.6288,
+        "p50": 66.2922,
+        "p95": 154.5593,
+        "p99": 263.8428
+      },
+      "decision_ms": {
+        "n": 9278,
+        "mean": 255.449,
+        "p50": 228.6874,
+        "p95": 417.9327,
+        "p99": 540.7104
+      },
+      "decision_s_per_episode": 5.9251,
+      "decision_pct_of_session": 7.9395,
+      "nav_ms": {
+        "n": 9278,
+        "mean": 247.2889,
+        "p50": 220.778,
+        "p95": 409.16
+      },
+      "vision_ms": {
+        "n": 0,
+        "mean": null,
+        "p50": null,
+        "p95": null
+      },
+      "history_frames": 0
+    },
+    "h10-progress-055-s42": {
+      "source_sha256": "0a89fe568b74deb14edf1cb4c8824e611aee0ee912b7c725efe2440cefd07b4d",
+      "start": "2026-12-27T03:19:30.521+00:00",
+      "end": "2026-12-27T05:41:45.219+00:00",
+      "worker_gpus": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ],
+      "elapsed_s": 8534.698,
+      "episodes": 400,
+      "successes": 28,
+      "episodes_per_h": 168.723,
+      "successes_per_h": 11.8106,
+      "worker_s": {
+        "n": 400,
+        "mean": 100.343,
+        "p50": 87.3255,
+        "p95": 215.4929,
+        "p99": 306.6801
+      },
+      "session_s": {
+        "n": 400,
+        "mean": 80.4646,
+        "p50": 69.0423,
+        "p95": 178.0747,
+        "p99": 259.5369
+      },
+      "decision_ms": {
+        "n": 6976,
+        "mean": 1817.3749,
+        "p50": 1528.9378,
+        "p95": 3796.4237,
+        "p99": 5662.0567
+      },
+      "decision_s_per_episode": 31.695,
+      "decision_pct_of_session": 39.39,
+      "nav_ms": {
+        "n": 6976,
+        "mean": 1071.5827,
+        "p50": 846.198,
+        "p95": 2332.034
+      },
+      "vision_ms": {
+        "n": 0,
+        "mean": null,
+        "p50": null,
+        "p95": null
+      },
+      "history_frames": 337733
+    },
+    "h10-duplex-055-s42": {
+      "source_sha256": "a79d4963476c0bfc6bbe6ef2e8bf4cbf3c4526c62ec984aed8190901fd3a4176",
+      "start": "2026-12-27T03:32:42.382+00:00",
+      "end": "2026-12-27T06:00:29.638+00:00",
+      "worker_gpus": [
+        0,
+        1,
+        2,
+        3,
+        0,
+        1
+      ],
+      "elapsed_s": 8867.256,
+      "episodes": 400,
+      "successes": 102,
+      "episodes_per_h": 162.3952,
+      "successes_per_h": 41.4108,
+      "worker_s": {
+        "n": 400,
+        "mean": 109.2431,
+        "p50": 100.404,
+        "p95": 219.7971,
+        "p99": 296.8328
+      },
+      "session_s": {
+        "n": 400,
+        "mean": 86.3344,
+        "p50": 79.708,
+        "p95": 176.7926,
+        "p99": 232.0149
+      },
+      "decision_ms": {
+        "n": 10153,
+        "mean": 637.922,
+        "p50": 252.6336,
+        "p95": 3716.3425,
+        "p99": 4882.3893
+      },
+      "decision_s_per_episode": 16.1921,
+      "decision_pct_of_session": 18.755,
+      "nav_ms": {
+        "n": 10204,
+        "mean": 263.9874,
+        "p50": 234.47,
+        "p95": 449.68
+      },
+      "vision_ms": {
+        "n": 5391,
+        "mean": 1942.5941,
+        "p50": 1895.331,
+        "p95": 2579.037
+      },
+      "history_frames": 0,
+      "vision_tools": {
+        "scene": 3098,
+        "stop": 1229,
+        "approach": 421,
+        "floor": 205,
+        "origin": 9,
+        "coverage": 400,
+        "compare_instances": 29
+      },
+      "decision_ms_by_sync_checks": {
+        "0": {
+          "n": 8915,
+          "mean": 270.5097,
+          "p50": 241.1536,
+          "p95": 455.9334,
+          "p99": 625.9273,
+          "total_s": 2411.59363
+        },
+        "1": {
+          "n": 612,
+          "mean": 2280.8219,
+          "p50": 2209.659,
+          "p95": 3041.1029,
+          "p99": 3440.291,
+          "total_s": 1395.862995
+        },
+        "2": {
+          "n": 626,
+          "mean": 4264.1614,
+          "p50": 4188.6392,
+          "p95": 5388.2055,
+          "p99": 6098.5632,
+          "total_s": 2669.365044
+        }
+      }
+    }
+  },
+  "text": {
+    "accept_ms": {
+      "n": 12,
+      "mean": 3.0483,
+      "p50": 2.86,
+      "p95": 6.8785,
+      "p99": 7.6397
+    },
+    "receipt_to_effect_ms": {
+      "n": 12,
+      "mean": 1174.9067,
+      "p50": 3.325,
+      "p95": 5416.5255,
+      "p99": 7003.7771
+    }
+  },
+  "soak": {
+    "elapsed_s": 1800.0,
+    "readings": 218,
+    "nav_round_trip_ms": {
+      "n": 180,
+      "p50": 218.09,
+      "p95": 298.02,
+      "p99": 363.1,
+      "maximum": 441.77
+    },
+    "vision_round_trip_ms": {
+      "n": 72,
+      "p50": 1941.78,
+      "p95": 2471.77,
+      "p99": 2578.87,
+      "maximum": 2625.72
+    },
+    "gpu": {
+      "0": {
+        "peak_mib": 26102,
+        "utilization_p50_pct": 6.5
+      },
+      "1": {
+        "peak_mib": 14732,
+        "utilization_p50_pct": 18.0
+      },
+      "2": {
+        "peak_mib": 22104,
+        "utilization_p50_pct": 4.0
+      },
+      "3": {
+        "peak_mib": 24502,
+        "utilization_p50_pct": 6.0
+      },
+      "4": {
+        "peak_mib": 37259,
+        "utilization_p50_pct": 100.0
+      },
+      "5": {
+        "peak_mib": 37259,
+        "utilization_p50_pct": 100.0
+      },
+      "6": {
+        "peak_mib": 45197,
+        "utilization_p50_pct": 16.5
+      },
+      "7": {
+        "peak_mib": 22048,
+        "utilization_p50_pct": 0.0
+      }
+    }
+  }
+}

@@ -2,11 +2,11 @@
 
 **研究动机与系统设计 · 2026-12-27 · XVI NavBench Local Deployment / Home10**
 
-[本地评测入口](https://xvinavbench.xvirobotics.com/develop/) · [实施计划](code_plan.md) · [实测与局限](../results/README.md)
+[本地评测入口](https://xvinavbench.xvirobotics.com/develop/) · [实施计划](code_plan.md) · [系统架构](../architecture.md) · [运行效率](../results/efficiency.md) · [实测与局限](../results/README.md)
 
 ## 1. 从一条真实指令出发
 
-以未来 Web 测试台的验收用例为例，选择 **#341 / Scene046 / 回溯**。任务要求先走到叠放灰色床垫下的浅色木床边，再返回出发点并停下。现在考虑四句话在第一段运动期间出现。
+以 Web 测试台的验收用例 **#341 / Scene046 / 回溯** 为例。任务要求先走到叠放灰色床垫下的浅色木床边，再返回出发点并停下。现在考虑四句话在第一段运动期间出现。
 
 | 用户输入 | 系统应做的事情 | 做错的代价 |
 |---|---|---|
@@ -40,19 +40,20 @@
 
 ```mermaid
 flowchart TB
-  U["语音与文字"] <--> B["AmphionLive · 对话与任务意图"]
-  B <-->|委托和回执| T["任务图与执行权"]
-  B <-->|按需查询| M["局内证据与路线记忆"]
+  U["文字输入"] --> B["意图解析与回执"]
+  S["可选语音 · AmphionLive 与 ASR"] <--> B
+  B <-->|命令和回执| T["任务图与执行权"]
+  T <-->|观测与证据| M["局内证据与路线记忆"]
   V["视觉问答工具"] --> M
   T --> N["LightNav · 当前指令与视觉历史"]
   N --> A["轨迹适配与终止检查"]
-  A --> X["G1+ 仿真执行器"]
-  X -->|可用观测| N
-  X -->|图像与时间| M
-  X -->|执行反馈| T
+  A -->|动作候选| T
+  T -->|通过版本检查的动作| D["XVI 驱动"]
+  D <--> X["G1+ 仿真执行器"]
+  D -->|允许的观测与执行反馈| T
 ```
 
-**交互大脑。** 选择 [AmphionLive-1.0-9B](https://huggingface.co/AmphionLive/AmphionLive-1.0-9B)。它负责接收插话、异步委托、组织回应。参考 [具身桥接示例](https://github.com/AmphionTeam/AmphionLive/tree/main/examples/embodied_fast_rua) 的进度回传机制。原示例是机械臂任务，其延迟和成功率不能外推到 G1+。中文否定、附和、方言和回声环境应单独测试。对话模型没有原生视频观测时，禁止凭语言猜测当前视野。
+**交互大脑。** 文字可直接交给调度器。语音选用 [AmphionLive-1.0-9B](https://huggingface.co/AmphionLive/AmphionLive-1.0-9B) 接收插话和播报回执，Qwen3-ASR 复核转写后复用文字意图规则。参考 [具身桥接示例](https://github.com/AmphionTeam/AmphionLive/tree/main/examples/embodied_fast_rua) 的进度回传机制。原示例是机械臂任务，其延迟和成功率不能外推到 G1+。中文否定、附和、方言和回声环境应单独测试。对话模型没有原生视频观测时，禁止凭语言猜测当前视野。
 
 **导航器。** [LightNav-0.5](https://github.com/lightorigins/LightNav-0.5) 接收原始指令与连续 RGB，产生局部位姿序列和停止预测。先保留整句路线语义。例如 #288 的多个沿途地标、转向顺序不能被压缩成单一“走到卧室”。只有可独立验证的阶段、条件分支或临时改道才建立新节点。WebSocket 会话维持历史，任务图跨会话保存进度。PointNav 需要可靠相对坐标，不能假设 Home10 提供全局位置。
 

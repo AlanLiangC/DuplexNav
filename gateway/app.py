@@ -17,7 +17,7 @@ from pydantic import Field
 from brain.intents import classify, plan_stages
 from contracts.messages import Command, Intent, Mode, Profile, RunSpec, StrictModel
 from evaluation import runner
-from gateway import channel, store
+from gateway import abotn, channel, store
 from gateway.access import COOKIE, TTL, Access, controller, instance_proof, same_origin, secret
 from gateway.manager import Manager
 from gateway.media import Media, Offer
@@ -52,6 +52,7 @@ def create_app(*, key=None, static_root: Path | None = None):
     app = FastAPI(title="DuplexNav", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.manager = manager
     app.state.access = access
+    app.include_router(abotn.routes(manager))
 
     @app.middleware("http")
     async def auth(request: Request, call_next):

@@ -44,6 +44,14 @@ def test_existing_servers_and_manual_launches(argv):
     assert not kill.role(sibling, argv, {"DUPLEX_ROOT": str(sibling)}, True)
 
 
+def test_abotn_renderer_is_owned_by_entrypoint_and_project(tmp_path):
+    worker = ROOT / "adapters/abotn/render_worker.py"
+    args = ["python3.12", "-u", str(worker), "4"]
+    assert kill.role(tmp_path, args, {"DUPLEX_JOB_ROOT": str(ROOT)}, True) == "worker"
+    assert not kill.role(tmp_path, args, {}, True)
+    assert not kill.role(tmp_path, ["python3.12", str(tmp_path / worker.name)], ENV, True)
+
+
 def test_frozen_worker_and_tagged_orphan():
     source = ROOT / "artifacts/runs/home10_eval/example/source"
     assert kill.role(

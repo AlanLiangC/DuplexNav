@@ -25,6 +25,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { api, APIError, uid, useChannel } from './api'
+import { ABotN } from './abotn'
 import type { Target } from './api'
 import { useSpeech } from './audio'
 import { Compare, FileList, History, ResultBadge, RunInfo, RunMeta, RunStatus, useFiles } from './history'
@@ -67,7 +68,8 @@ function fromHash(): View {
     attempt = Number(a.get('attempt')) || undefined
   const selected = Number.isInteger(n) && n >= 1 && n <= 400 ? n : 341
   return {
-    page: page === 'library' || page === 'history' || page === 'compare' ? page : 'desk',
+    page:
+      page === 'library' || page === 'history' || page === 'compare' || page === 'abotn' ? page : 'desk',
     n: selected,
     target: id && /^[a-zA-Z0-9_-]{1,80}$/.test(id) ? { n: selected, id, attempt } : null,
   }
@@ -704,6 +706,7 @@ function Console({ catalog, notify, logout }: { catalog: Catalog; notify: Notify
           />
         )}
         {page === 'history' && <History runs={runs} inspect={setDetail} refresh={refresh} />}
+        {page === 'abotn' && <ABotN ready={!!health?.services.nav} notify={notify} />}
         {page === 'compare' && <Compare runs={runs} catalog={catalog} open={open} notify={notify} />}
       </main>
       {overlay === 'help' && <Help close={close} />}
