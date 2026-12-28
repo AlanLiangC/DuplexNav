@@ -124,6 +124,7 @@ case "$action" in
   check) args+=(--check) ;;
   shadow) ;;
   drive) args+=(--drive) ;;
+  portal) args+=(--portal) ;;
   *) exit 2 ;;
 esac
 exec flock -n -F "$conf/session.lock" "$SDK_PYTHON" -u -m adapters.go2.agent "${args[@]}"

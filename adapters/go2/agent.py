@@ -7,16 +7,18 @@ import base64
 import getpass
 import json
 import os
+import select
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
 from pathlib import Path
 
-from adapters.go2.control import MCF_FREEWALK, SCAN_TTL, STATE_TTL
-from adapters.go2.sensors import Native, Replay, confirm_mcf, mode_client
+from adapters.go2.control import FRAME_TTL, MCF_FREEWALK, SCAN_TTL, STATE_TTL, Safety, follow
+from adapters.go2.sensors import Native, Replay, avoidance_client, check_avoidance, confirm_mcf, mode_client
 
 
 def interface_for_robot():
@@ -61,7 +63,38 @@ def packet(ctrl, seq, captured, pose, jpeg, rtt):
     )
 
 
-def stream(source, link, hello, *, limit=None):
+def preview_line(ctrl, proposal, limits):
+    """Describe one acknowledged suggestion without changing control state."""
+    prefix = "只读 · 源帧 #%d · %s" % (ctrl.ack, ctrl.receipt)
+    if ctrl.receipt != "preview" or proposal.get("source") != ctrl.ack:
+        return prefix + " · 跳过计算"
+    frame = next((f for f in ctrl.frames if f[:2] == (ctrl.ack, ctrl.revision)), None)
+    state = ctrl.state
+    now = ctrl.clock()
+    if frame is None or not 0 <= now - frame[2] < FRAME_TTL:
+        return prefix + " · 源帧过期"
+    if frame[3] is None or not state or not 0 <= now - state["t"] < STATE_TTL:
+        return prefix + " · 缺少新鲜位姿"
+    points = proposal.get("points")
+    if not isinstance(points, list) or len(points) != 10:
+        return prefix + " · 轨迹点数异常"
+    try:
+        v = follow(points, frame[3], state["pose"], limits)
+    except (ValueError, TypeError, KeyError, IndexError, OverflowError):
+        return prefix + " · 轨迹或位姿异常"
+    if v.forward_m_s:
+        action = "前进"
+    elif v.yaw_rad_s:
+        action = "原地左转" if v.yaw_rad_s > 0 else "原地右转"
+    else:
+        action = "零速度"
+    return (
+        f"{prefix} · {action} · 估算 vx={v.forward_m_s:.3f} m/s "
+        f"yaw={v.yaw_rad_s:+.3f} rad/s · 帧龄 {(now - frame[2]) * 1000:.0f} ms"
+    )
+
+
+def stream(source, link, hello, *, limit=None, preview_limits=None, cancel=None):
     ctrl = source.ctrl
     done = threading.Event()
 
@@ -79,10 +112,14 @@ def stream(source, link, hello, *, limit=None):
         print("Paired:", greeting["id"], hello["mode"], flush=True)
         seq, rtt = 0, None
         while limit is None or seq < limit:
+            if cancel is not None and cancel.is_set():
+                break
             captured = time.monotonic()
             state = ctrl.state
             pose = state["pose"] if state and captured - state["t"] < STATE_TTL else None
             jpeg = source.image()
+            if cancel is not None and cancel.is_set():
+                break
             seq += 1
             frame = packet(ctrl, seq, captured, pose, jpeg, rtt)
             if hello["mode"] == "shadow" and frame["telemetry"]["keys"] is None:
@@ -93,7 +130,10 @@ def stream(source, link, hello, *, limit=None):
             link.send(json.dumps(frame, separators=(",", ":"), allow_nan=False))
             answer = json.loads(link.recv(timeout=2))
             rtt = round((time.monotonic() - t) * 1000, 1)
+            previous_ack = ctrl.ack
             ctrl.receive(answer, seq)
+            if hello["mode"] == "shadow" and preview_limits is not None and ctrl.ack != previous_ack:
+                print(preview_line(ctrl, answer["plan"], preview_limits), flush=True)
             if ctrl.trip:
                 print("Local interlock latched:", ctrl.trip, "· closing session", flush=True)
                 # Report the latched reason to the console before leaving the link.
@@ -227,6 +267,40 @@ def check(source):
         raise SystemExit("Incomplete sensors. Check DDS_NIC, camera and SportModeState.")
 
 
+def portal_stream(source, link, hello):
+    """Monitor the native switch independently of the camera and control timer."""
+    ctrl = source.ctrl
+    ctrl.avoidance = (None, float("-inf"))
+    client = avoidance_client()
+    done = threading.Event()
+
+    def watch():
+        previous = None
+        try:
+            while not done.is_set():
+                enable = False
+                if select.select([sys.stdin], [], [], 0)[0]:
+                    if sys.stdin.readline(64) != "enable-avoidance\n":
+                        break
+                    enable = True
+                state = check_avoidance(ctrl, client, enable=enable)
+                if state != previous or enable:
+                    print("Avoidance:", state, flush=True)
+                    previous = state
+                done.wait(0.15)
+        finally:
+            if not done.is_set():
+                ctrl.stop("link")
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        stream(source, link, hello)
+    finally:
+        done.set()
+        watcher.join(timeout=1)
+
+
 def main():
     # SSH hangup and service shutdown must also run the disarm/cleanup blocks.
     for signum in (signal.SIGHUP, signal.SIGTERM):
@@ -242,12 +316,16 @@ def main():
     mode.add_argument("--frames", type=Path, help="replay a directory of JPEGs without importing SDK2")
     mode.add_argument("--check", action="store_true", help="local read-only checks without a cloud session")
     mode.add_argument("--drive", action="store_true", help="enable SDK2 motion for confirmed live tasks")
+    mode.add_argument("--portal", action="store_true", help="Mac portal live session over SSH pipes")
     args = cli.parse_args()
     interface = (args.interface or interface_for_robot()) if not args.frames else "replay"
     if not args.frames and interface not in {n for i, n in socket.if_nameindex()}:
         cli.error("select the internal DDS NIC with --interface after checking ip -br -4 addr")
     config = json.loads(args.config.read_text()) if args.config else None
-    if args.drive:
+    if args.portal:
+        args.drive = True
+        print("LIVE · Mac portal · monitoring native avoidance", flush=True)
+    elif args.drive:
         print("LIVE · LiDAR and radio are display only. Keep a separate stop available.", flush=True)
     mode_name = "replay" if args.frames else "live" if args.drive else "shadow"
     source = (
@@ -262,7 +340,11 @@ def main():
             return
         from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
-        token = getpass.getpass("Paste single-use pairing code: ").strip()
+        if args.portal:
+            print("Portal ready", flush=True)
+            token = sys.stdin.readline(128).strip()
+        else:
+            token = getpass.getpass("Paste single-use pairing code: ").strip()
         if not token.isascii() or not 24 <= len(token) <= 100:
             cli.error("invalid pairing code")
         hello = dict(
@@ -274,7 +356,27 @@ def main():
         )
         try:
             with open_link(args.port, token) as link:
-                stream(source, link, hello)
+                if args.portal:
+                    return portal_stream(source, link, hello)
+                if mode_name != "shadow":
+                    return stream(source, link, hello)
+                try:
+                    preview_limits = Safety.from_config(config)
+                except (AttributeError, TypeError, ValueError):
+                    print("限速配置无效，跳过速度预览。", flush=True)
+                    preview_limits = None
+                else:
+                    print("只读 · 速度为轨迹估算值，未连接运动接口。", flush=True)
+                # The SDK may turn KeyboardInterrupt inside GetImageSample into
+                # an RPC error. In preview only, let the pending camera call finish.
+                cancel = threading.Event()
+                previous = signal.signal(signal.SIGINT, lambda *_: cancel.set())
+                try:
+                    stream(source, link, hello, preview_limits=preview_limits, cancel=cancel)
+                finally:
+                    signal.signal(signal.SIGINT, previous)
+                if cancel.is_set():
+                    print("只读联调已结束。", flush=True)
         except ConnectionClosedOK:
             print("Gateway closed the session.")
         except (WebSocketException, OSError, TimeoutError) as err:

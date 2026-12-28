@@ -1,0 +1,186 @@
+"""Mac portal tests with a private HTTP server and in-memory stand-ins, no hardware."""
+
+import http.client
+import json
+import threading
+
+from types import SimpleNamespace
+
+import pytest
+
+from adapters.go2.sensors import check_avoidance
+from deploy.go2.portal import bridge, server
+
+
+@pytest.mark.parametrize(
+    "value", ["-oProxyCommand=x", "ssh://-i", "u@host;id", "a\nb", "a:0", "a:65536", None]
+)
+def test_reject_invalid_hosts(value):
+    with pytest.raises(bridge.Problem):
+        bridge.endpoint(value)
+
+
+def test_preserve_ssh_hosts_and_reject_multiline_secrets():
+    assert bridge.endpoint("root@localhost:2223") == "ssh://root@localhost:2223"
+    assert bridge.endpoint("go2-orin") == "go2-orin"
+    with pytest.raises(bridge.Problem):
+        bridge.validate(dict(gpu="gpu", robot="go2", robotPassword="a\nb"))
+
+
+def test_only_fresh_live_device_can_enter():
+    sample = dict(id="abc", device=dict(mode="live"), telemetry=dict(block=""), seq=100, age=140)
+    assert bridge.assess(sample, "abc", "on")["phase"] == "ready"
+    locked = dict(sample, telemetry=dict(block="avoidance"))
+    for switch in ("off", "unavailable"):
+        info = bridge.assess(locked, "abc", switch)
+        assert info["phase"] == "ready" and info["block"] == "avoidance"
+    for s in (dict(sample, age=750), dict(sample, telemetry=None), dict(sample, seq=0)):
+        assert bridge.assess(s, "abc", "on")["phase"] == "waiting"
+        assert bridge.assess(s, "abc", "off")["phase"] == "waiting"
+    for s in (
+        dict(sample, id="changed"),
+        dict(sample, device=dict(mode="shadow")),
+        dict(sample, telemetry=dict(trip="sdk")),
+    ):
+        with pytest.raises(bridge.Problem):
+            bridge.assess(s, "abc", "on")
+
+
+class Switch:
+    def __init__(self):
+        self.on = False
+        self.writes = []
+
+    def SwitchGet(self):
+        return 0, self.on
+
+    def SwitchSet(self, on):
+        self.writes.append(on)
+        self.on = on
+        return 0
+
+
+def test_avoidance_requires_deliberate_stationary_request_and_positive_readback():
+    class Idle:
+        lock = threading.RLock()
+        active = armed = trip = ack = False
+        state = dict(t=10.0, speed=[0, 0, 0])
+        clock = staticmethod(lambda: 10.1)
+
+    ctrl = Idle()
+    client = Switch()
+    assert check_avoidance(ctrl, client) == "off"
+    for key in ("active", "armed", "trip", "ack"):
+        setattr(ctrl, key, True)
+        assert check_avoidance(ctrl, client, enable=True) == "off"
+        setattr(ctrl, key, False)
+    ctrl.state["speed"][0] = 0.2
+    assert check_avoidance(ctrl, client, enable=True) == "off"
+    assert client.writes == []
+    ctrl.state["speed"][0] = 0.0
+    assert check_avoidance(ctrl, client, enable=True) == "on"
+    assert client.writes == [True] and ctrl.avoidance == (True, 10.1)
+    client.SwitchGet = lambda: (1, True)
+    assert check_avoidance(ctrl, client) == "unavailable"
+    assert ctrl.avoidance[0] is None
+
+
+def test_local_auth_and_navigation_handoff(monkeypatch):
+    monkeypatch.setattr(server, "PORT", 0)
+    with server.Portal() as portal:
+        port = portal.server_address[1]
+        host = f"127.0.0.1:{port}"
+        monkeypatch.setattr(server, "HOST", host)
+        monkeypatch.setattr(server, "ORIGIN", "http://" + host)
+        thread = threading.Thread(target=portal.serve_forever, daemon=True)
+        thread.start()
+
+        def post(op, payload=None, cookie="", origin=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            try:
+                conn.request(
+                    "POST",
+                    "/portal-api/" + op,
+                    json.dumps(payload or {}),
+                    {
+                        "X-Duplex-Portal": "1",
+                        "Content-Type": "application/json",
+                        "Origin": origin or server.ORIGIN,
+                        "Cookie": cookie,
+                    },
+                )
+                r = conn.getresponse()
+                return r.status, json.loads(r.read()), r.getheader("Set-Cookie", "")
+            finally:
+                conn.close()
+
+        try:
+            assert post("state")[0] == 401
+            assert post("unlock", dict(key=portal.key), origin="https://other.invalid")[0] == 403
+            status, _, token = post("unlock", dict(key=portal.key))
+            assert status == 200 and "HttpOnly" in token
+            cookie = token.split(";")[0]
+            assert post("enter", cookie=cookie)[0] == 409
+            assert post("start", cookie=cookie)[0] == 409
+            assert post("enable", cookie=cookie)[0] == 409
+            fake = object.__new__(bridge.Session)
+            fake.lock = threading.Lock()
+            fake.verify = lambda: None
+            fake.hosts = {}
+            fake.info = {}
+            fake.cancel = threading.Event()
+            fake.enable = threading.Event()
+            fake.cookie = "test-session"
+            portal.session = fake
+            fake.device_id = "pair1"
+            sample = dict(id="pair1", device=dict(mode="live"), telemetry=dict(block="avoidance"), seq=3, age=100)
+            monkeypatch.setattr(bridge, "gateway", lambda *a, **kw: sample)
+            fake.update(phase="ready", avoidance="off", block="avoidance")
+            status, result, session = post("enter", cookie=cookie)
+            assert status == 200 and result == {"url": "http://127.0.0.1:7861/#page=go2"}
+            assert session.startswith("duplex_session=test-session;") and "HttpOnly" in session
+            assert fake.snapshot()["block"] == "avoidance" and not fake.enable.is_set()
+            sample["age"] = 800
+            assert post("enter", cookie=cookie)[0] == 409
+            sample["age"] = 10
+            assert post("enable", {"confirm": True}, cookie)[0] == 409
+            assert post("enable-avoidance", cookie=cookie)[0] == 409 and not fake.enable.is_set()
+            assert post("enable-avoidance", {"confirm": True}, cookie)[0] == 200 and fake.enable.is_set()
+            fake.update(phase="ready", avoidance="on", block="")
+            sample["telemetry"]["block"] = ""
+            assert post("enter", cookie=cookie)[0] == 200
+        finally:
+            portal.shutdown()
+            thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("busy,block,retry", [(False, "avoidance_off", True), (True, "", False), (False, "", False)])
+def test_only_locked_idle_poll_retries_once(monkeypatch, busy, block, retry):
+    session = object.__new__(bridge.Session)
+    session.lock = threading.Lock()
+    session.enable = threading.Event()
+    session.enable.set()
+    session.cancel = threading.Event()
+    session.hosts = {}
+    session.info = {}
+    session.cookie = "test"
+    session.update(phase="ready", busy=busy, block=block)
+    calls = []
+
+    def read(path, **kwargs):
+        calls.append(path)
+        if len(calls) == 1:
+            raise TimeoutError()
+        return dict(id="robot", device=dict(mode="live"), telemetry=dict(block=block), age=100, seq=2)
+
+    session.verify = lambda: calls.append("verify")
+    monkeypatch.setattr(bridge, "gateway", read)
+    robot = SimpleNamespace(paired="robot", avoidance="off", error=None)
+    if retry:
+        result = session.poll_device(robot, False)
+        assert result["block"] == block and calls == ["go2", "verify", "go2"]
+    else:
+        with pytest.raises(bridge.Problem):
+            session.poll_device(robot, False)
+        assert calls == ["go2"]
+    assert not session.enable.is_set()

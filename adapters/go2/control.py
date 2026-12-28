@@ -148,6 +148,7 @@ class LocalControl:
         self.revision = self.ack = 0
         self.last_rx = self.last_camera = -math.inf
         self.mcf_checked_at = -math.inf
+        self.avoidance = None  # Portal sessions install a (reported state, query start) pair.
         self.state = self.scan = self.remote = None
         self.active = self.armed = False
         self.trip = ""
@@ -183,6 +184,13 @@ class LocalControl:
             return self.trip
         if not self.settings:
             return "readonly"
+        report = self.avoidance
+        if report is not None:
+            on, checked = report
+            if not 0 <= now - checked < LINK_TTL or on is None:
+                return "avoidance_unknown"
+            if on is not True:
+                return "avoidance_off"
         s = self.state
         if not s or not 0 <= now - s["t"] < STATE_TTL:
             return "state"

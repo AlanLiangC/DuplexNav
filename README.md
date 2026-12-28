@@ -4,6 +4,8 @@
 
 同一工作台也支持 [ABotN-Bench](docs/results/abotn.md) 的 PointBench 室外、室内和 POIBench。可在真实场景的 3D 高斯重建中执行目标点导航，查看官方评分、前视录像和同步轨迹。
 
+**[Mac 连接页](docs/go2.md#mac-网页入口)** 已完成安装后双击 [Go2.command](Go2.command)，配置 SSH，连接后进入 7861 控制台。
+
 **[Go2 EDU 实机部署](docs/go2.md)** 由 Jetson Orin 读取原生相机和运动状态，Mac 通过两段 SSH 中转，远程 GPU 负责推理。镜像中运行 `bash scripts/go2.sh clone root@localhost:2223` 获取克隆命令，对应 Mac 上的 `ssh root@localhost -p 2223`。Mac 克隆后进入项目根目录运行 `bash deploy/go2/mac.sh setup`。安装后用 `shadow` 只读预览，或用 `drive` 连接实机控制。无需填写 `safety.json`。雷达与手柄只供显示，现场请保留独立停车手段。
 
 [上手与重建](docs/operations.md) · [系统架构](docs/architecture.md) · [运行效率](docs/results/efficiency.md) · [实验与局限](docs/results/README.md) · [产物索引](artifacts/README.md) · [设计动机](docs/tasks/motivation.md) · [实施记录](docs/tasks/code_plan.md)

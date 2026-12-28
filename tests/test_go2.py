@@ -135,6 +135,49 @@ def moving():
     return c
 
 
+def test_shadow_prints_each_new_plan_once_without_motor(capsys):
+    ctrl = LocalControl()
+    fresh(ctrl)
+    source = SimpleNamespace(ctrl=ctrl, image=lambda: b"jpg")
+    plan = proposal(revision=0)
+    replies = iter([dict(HELLO, id="test"), plan, dict(plan, seq=2)])
+    link = SimpleNamespace(send=lambda _: None, recv=lambda timeout: json.dumps(next(replies)))
+    agent.stream(source, link, HELLO, limit=2, preview_limits=Safety(speed_m_s=0.06))
+    out = capsys.readouterr().out
+    assert out.count("源帧 #1 · preview") == 1
+    assert "前进" in out and "vx=0.060 m/s" in out
+    assert ctrl.motor is None and ctrl.gate is None and ctrl.telemetry()["output"] == [0, 0]
+
+
+def test_preview_cancel_during_capture_drops_pending_image():
+    cancel = threading.Event()
+    sent = []
+
+    def image():
+        cancel.set()
+        return b"jpg"
+
+    source = SimpleNamespace(ctrl=LocalControl(), image=image)
+    link = SimpleNamespace(send=sent.append, recv=lambda timeout: json.dumps(dict(HELLO, id="test")))
+    agent.stream(source, link, HELLO, limit=1, preview_limits=LIMITS, cancel=cancel)
+    assert list(map(json.loads, sent)) == [HELLO]
+
+
+def test_shadow_preview_rejects_stale_and_invalid_inputs():
+    c = LocalControl(clock=Clock())
+    fresh(c)
+    c.remember(1, c.clock(), POSE)
+    plan = proposal(revision=0, points=[[0, 0, 0.8]] * 10)
+    c.receive(plan, 1)
+    assert "原地左转" in agent.preview_line(c, plan["plan"], LIMITS)
+    assert "轨迹点数异常" in agent.preview_line(c, dict(source=1, points=[]), LIMITS)
+    c.clock.now += 0.3
+    assert "缺少新鲜位姿" in agent.preview_line(c, plan["plan"], LIMITS)
+    c.clock.now += 0.6
+    assert "源帧过期" in agent.preview_line(c, plan["plan"], LIMITS)
+    assert c.receipt == "preview" and not c.active and c.motor is None
+
+
 def test_shadow_has_no_publisher_and_rejects_expired_frames():
     c = LocalControl(clock=Clock())
     c.remember(1, c.clock(), None)
@@ -747,3 +790,30 @@ async def test_late_result_pause_tab_and_resume(tmp_path):
     assert p.r.state == "HELD" and not p.waiting
     act("end")
     hub.detach("test")
+
+
+def test_portal_stops_on_absent_or_expired_native_switch():
+    c = moving()
+    c.avoidance = (True, c.clock())
+    assert c.block() == ""
+    c.avoidance = (True, c.clock() - 0.41)
+    c.tick()
+    assert c.trip == "avoidance_unknown" and c.motor.sent[-1] == "stop"
+    c.avoidance = (True, c.clock())
+    assert c.block() == "avoidance_unknown"
+
+
+def test_portal_distinguishes_off_from_stale_without_arming():
+    c = LocalControl(LIMITS, FakeMotor(), clock=Clock())
+    fresh(c)
+    c.remember(1, c.clock(), POSE)
+    c.avoidance = (False, c.clock())
+    assert c.telemetry()["block"] == "avoidance_off"
+    c.clock.now += 0.42
+    assert c.block() == "avoidance_unknown"
+    c.avoidance = (None, c.clock())
+    assert c.block() == "avoidance_unknown"
+    c.avoidance = (False, c.clock())
+    c.receive(proposal(), 1)
+    c.tick()
+    assert c.trip == "avoidance_off" and not c.motor.sent

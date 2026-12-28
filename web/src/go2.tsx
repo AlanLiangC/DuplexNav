@@ -121,6 +121,9 @@ const actions: Record<Cmd, string> = {
 const reason: Record<string, string> = {
   state: '运动状态超时',
   posture: '机器人状态异常',
+  avoidance: '机载端未确认避障开启，运动输出已锁定。',
+  avoidance_off: '机身已报告避障关闭，运动输出已锁定。',
+  avoidance_unknown: '未收到有效的避障状态，运动输出已锁定。',
   // Older collectors can still report these blocks until the next Mac install.
   scan: '旧版 Orin 正在检查点云，请更新采集器',
   coverage: '旧版 Orin 正在检查雷达覆盖，请更新采集器',

@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from adapters.go2.control import BUTTON_TTL, LINK_TTL, MCF_FREEWALK, LocalControl, Safety
+from adapters.go2.control import BUTTON_TTL, LINK_TTL, MCF_FREEWALK, STATE_TTL, LocalControl, Safety
 from adapters.go2.lidar import validate
 
 
@@ -82,6 +82,45 @@ def confirm_mcf(client, clock=time.monotonic):
     ):
         return start
     return -math.inf
+
+
+def avoidance_client():
+    from unitree_sdk2py.go2.obstacles_avoid.obstacles_avoid_client import ObstaclesAvoidClient
+
+    client = ObstaclesAvoidClient()
+    client.SetTimeout(0.15)
+    client.Init()
+    return client
+
+
+def check_avoidance(ctrl, client, *, enable=False):
+    """Only an explicit request while stationary can turn avoidance on. Never turn it off."""
+    start = ctrl.clock()
+    try:
+        code, on = client.SwitchGet()
+        if code == 0 and on is False and enable:
+            with ctrl.lock:
+                ctrl.avoidance = (None, -math.inf)
+                s = ctrl.state
+                stationary = (
+                    not ctrl.active and not ctrl.armed and not ctrl.trip and not ctrl.ack
+                    and s and 0 <= ctrl.clock() - s["t"] < STATE_TTL
+                    and all(abs(v) < 0.05 for v in s["speed"])
+                )
+            if stationary and client.SwitchSet(True) == 0:
+                start = ctrl.clock()
+                code, on = client.SwitchGet()
+        if code == 0 and 0 <= ctrl.clock() - start < LINK_TTL:
+            if on is True:
+                ctrl.avoidance = (True, start)
+                return "on"
+            if on is False:
+                ctrl.avoidance = (False, start)
+                return "off"
+    except Exception:
+        pass
+    ctrl.avoidance = (None, -math.inf)
+    return "unavailable"
 
 
 def ros_environment():
