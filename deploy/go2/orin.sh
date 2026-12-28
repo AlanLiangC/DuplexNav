@@ -3,9 +3,11 @@
 set -eo pipefail
 umask 077
 conf="$HOME/.config/duplexnav-go2"
-revision_file="$HOME/.local/share/duplexnav-go2/REVISION"
+base="$HOME/.local/share/duplexnav-go2"
+revision_file="$base/REVISION"
+runtime="$base/sdk2"
 action=${1:-help}
-if [[ $action == install ]]; then
+if [[ $action == install || $action == sdk ]]; then
   printf '%s\n' unknown > "$revision_file"
   mkdir -p "$conf"
   [[ -f "$conf/orin.env" ]] || cp orin.example "$conf/orin.env"
@@ -28,14 +30,8 @@ if [[ $action == doctor ]]; then
     timeout 10 ros2 topic list -t | grep -Ei 'cloud|lidar|sportmode|wireless' || echo '请核对 ROS 2 工作区、DDS 网卡与话题'
   fi
 fi
-if [[ $action == doctor || $action == install ]]; then
-  failure=0
-  "$SDK_PYTHON" -c 'import sys,cv2,numpy; from unitree_sdk2py.go2.video.video_client import VideoClient; from unitree_sdk2py.idl.unitree_go.msg.dds_ import SportModeState_, WirelessController_; print(sys.version.split()[0], "SDK2 + OpenCV OK"); sys.exit(sys.version_info < (3,8))' || failure=1
-  "$ROS_PYTHON" -c 'import rclpy,numpy; from sensor_msgs.msg import PointCloud2; print("ROS PointCloud2 OK")' || failure=1
-  if [[ $action == doctor || $failure != 0 ]]; then exit "$failure"; fi
-fi
 if [[ $action == probe ]]; then
-  exec "$SDK_PYTHON" - <<'PY'
+  exec /usr/bin/python3 - <<'PY'
 import http.client, json, time
 conn = http.client.HTTPConnection("127.0.0.1", 17861, timeout=5)
 times = []
@@ -49,10 +45,68 @@ for _ in range(8):
 print("Orin -> Mac -> GPU -> Mac -> Orin OK · HTTP RTT ms", times)
 PY
 fi
+# Check the exact imports used by the collector without creating a DDS participant.
+sdk_probe() {
+  "$1" - <<'PY'
+import sys
+try:
+    import cv2, numpy
+    from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
+    from unitree_sdk2py.go2.video.video_client import VideoClient
+    from unitree_sdk2py.idl.unitree_go.msg.dds_ import SportModeState_, WirelessController_
+except Exception as exc:
+    raise SystemExit("%s · %s: %s" % (sys.executable, type(exc).__name__, exc))
+if sys.version_info < (3, 8):
+    raise SystemExit("SDK_PYTHON requires Python >= 3.8")
+print("SDK2 + OpenCV OK ·", sys.executable, sys.version.split()[0])
+PY
+}
+
+sdk_environment() {
+  # Restore these two variables in the separate Foxy reader.
+  export DUPLEX_ROS_PYTHONPATH="${PYTHONPATH:-}"
+  export DUPLEX_ROS_CYCLONEDDS_HOME="${CYCLONEDDS_HOME:-}"
+  export PYTHONPATH="$runtime/site${PYTHONPATH:+:$PYTHONPATH}"
+  if [[ -d "$runtime/dds" ]]; then export CYCLONEDDS_HOME="$runtime/dds"; fi
+}
+
+resolve_sdk() {
+  local candidate info
+  if info=$(sdk_probe "$SDK_PYTHON" 2>&1); then echo "$info"; return 0; fi
+  # Recognise the user venv from earlier editions of the deployment guide.
+  if [[ $SDK_PYTHON == /usr/bin/python3 ]]; then
+    for candidate in "$HOME/.venvs/go2/bin/python" "$(command -v python3 || true)"; do
+      if [[ -x $candidate && $candidate != "$SDK_PYTHON" ]] && sdk_probe "$candidate" 2>/dev/null; then
+        SDK_PYTHON=$candidate
+        return 0
+      fi
+    done
+  fi
+  if [[ -d $runtime/site ]] && (sdk_environment; sdk_probe "$SDK_PYTHON"); then
+    sdk_environment
+    return 0
+  fi
+  echo "$info" >&2
+  [[ $action == sdk ]] || return 1
+  bash sdk.sh "$SDK_PYTHON" "$runtime" || return 1
+  sdk_environment
+  sdk_probe "$SDK_PYTHON"
+}
+
+failure=0
+if [[ $action == doctor || $action == install || $action == sdk ]]; then
+  "$ROS_PYTHON" -c 'import rclpy,numpy; from sensor_msgs.msg import PointCloud2; print("ROS PointCloud2 OK")' ||
+    { echo '请检查 Foxy 环境和 orin.env 的 ROS_PYTHON' >&2; failure=1; }
+fi
+if ! resolve_sdk; then
+  echo "SDK2 不可用。请检查 $conf/orin.env 中的 SDK_PYTHON，或在 Mac 上执行 bash deploy/go2/mac.sh sdk" >&2
+  failure=1
+fi
+if [[ $action == doctor || $failure != 0 ]]; then exit "$failure"; fi
 wheel=websockets-13.1-py3-none-any.whl
 echo "a9a396a6ad26130cdae92ae10c36af09d9bfe6cafe69670fd3b6da9b07b4044f  $wheel" | sha256sum -c -
 export PYTHONPATH="$PWD/$wheel${PYTHONPATH:+:$PYTHONPATH}"
-if [[ $action == install ]]; then
+if [[ $action == install || $action == sdk ]]; then
   "$SDK_PYTHON" -c 'from websockets.sync.client import connect; import adapters.go2.agent'
   printf '%s\n' "${2:-unknown}" > "$revision_file"
   echo "Orin · DuplexNav ${2:-unknown} · Go2 collector ready"

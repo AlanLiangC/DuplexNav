@@ -9,6 +9,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import threading
 from pathlib import Path
@@ -25,6 +26,7 @@ from adapters.go2 import agent
 from adapters.go2.control import LocalControl, Safety, Velocity, follow
 from adapters.go2.lidar import cloud, validate
 from adapters.go2.policy import FieldPolicy
+from adapters.go2.sensors import ros_environment
 from evaluation import runner
 from gateway.app import create_app
 from gateway.go2 import PROTOCOL, Action, Hello, Hub, Sample
@@ -240,13 +242,30 @@ def test_clone_rejects_invalid_addresses(destination):
     assert result.returncode == 2 and not result.stdout
 
 
-def test_mac_install_uses_checkout_files_only(tmp_path, monkeypatch):
+@pytest.mark.parametrize("action", ["install", "sdk"])
+def test_mac_install_uses_checkout_files_only(tmp_path, monkeypatch, action):
     root = Path(__file__).resolve().parents[1]
     checkout = tmp_path / "Mac checkout"
     deploy = checkout / "deploy/go2"
     deploy.mkdir(parents=True)
-    for name in ("mac.sh", "ssh_target.sh", "orin.sh", "orin.example", "safety.example.json"):
+    for name in (
+        "mac.sh",
+        "ssh_target.sh",
+        "orin.sh",
+        "orin.example",
+        "safety.example.json",
+        "sdk.sh",
+        "sdk.lock",
+    ):
         shutil.copyfile(root / "deploy/go2" / name, deploy / name)
+    extras = {"sdk.sh", "sdk.lock"}
+    (deploy / "sdk-cache").mkdir()
+    (deploy / "sdk-cache/private-file").touch()
+    for line in (deploy / "sdk.lock").read_text().splitlines():
+        digest, file, url = line.split()
+        assert len(digest) == 64 and url.startswith("https://")
+        extras.add("sdk-cache/" + file)
+        (deploy / "sdk-cache" / file).touch()
     sources = ["adapters/__init__.py"] + [
         f"adapters/go2/{m}.py" for m in ("__init__", "agent", "control", "lidar", "sensors", "velocity")
     ]
@@ -284,14 +303,80 @@ def test_mac_install_uses_checkout_files_only(tmp_path, monkeypatch):
     )
     ssh_args = Path(str(stream) + ".args")
     assert ssh_args.read_text().splitlines()[-1] == "ssh://root@localhost:2223"
-    subprocess.run(["bash", "deploy/go2/mac.sh", "install"], cwd=checkout, check=True)
+    subprocess.run(["bash", "deploy/go2/mac.sh", action], cwd=checkout, check=True)
     assert ssh_args.read_text().splitlines()[-2] == "orin-test"
+    assert "bash orin.sh " + action + " " in ssh_args.read_text()
     with tarfile.open(stream, "r:gz") as files:
-        assert set(files.getnames()) == {*sources, "orin.sh", "orin.example", "safety.example.json", wheel}
+        expected = {*sources, "orin.sh", "orin.example", "safety.example.json", wheel}
+        assert set(files.getnames()) == (expected | extras if action == "sdk" else expected)
         for name in sources:
             data = files.extractfile(name).read()
             assert data == (root / name).read_bytes()
             ast.parse(data, feature_version=(3, 8))
+
+
+def test_orin_missing_sdk_and_repair(tmp_path, monkeypatch):
+    """Reproduce the failed preflight and ensure only a verified install records a version."""
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "fake"))
+    base = tmp_path / ".local/share/duplexnav-go2"
+    base.mkdir(parents=True)
+    config = tmp_path / ".config/duplexnav-go2"
+    config.mkdir(parents=True)
+    settings = f"SDK_PYTHON='{sys.executable}'\nROS_PYTHON='{sys.executable}'\nexport PYTHONPATH='{tmp_path}/fake'\n"
+    (config / "orin.env").write_text(settings)
+    for file in ("orin.sh", "safety.example.json"):
+        shutil.copyfile(root / "deploy/go2" / file, base / file)
+    for name, content in {
+        "fake/rclpy.py": "",
+        "fake/sensor_msgs/msg.py": "PointCloud2 = object",
+        "fake/unitree_sdk2py.py": "raise ModuleNotFoundError('unitree_sdk2py')",
+    }.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+
+    def run(*args):
+        return subprocess.run(["bash", "orin.sh", *args], cwd=base, text=True, capture_output=True)
+
+    result = run("install", "abc123abc123")
+    assert result.returncode != 0 and "mac.sh sdk" in result.stderr
+    assert (base / "REVISION").read_text().strip() == "unknown"
+    result = run("shadow")
+    assert result.returncode != 0 and "unitree_sdk2py" in result.stderr and "Traceback" not in result.stderr
+    # Simulate the import surface of a private install without loading a real robot SDK.
+    for name, content in {
+        "sdk2/site/unitree_sdk2py/__init__.py": "",
+        "sdk2/site/unitree_sdk2py/core/channel.py": "ChannelFactoryInitialize=ChannelSubscriber=object",
+        "sdk2/site/unitree_sdk2py/go2/video/video_client.py": "VideoClient=object",
+        "sdk2/site/unitree_sdk2py/idl/unitree_go/msg/dds_.py": "SportModeState_=WirelessController_=object",
+        "adapters/go2/agent.py": "",
+    }.items():
+        target = base / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    # Use a local checksum stub for this empty collector fixture.
+    checksum = tmp_path / "sha256sum"
+    checksum.write_text("#!/bin/sh\ncat >/dev/null\n")
+    checksum.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    result = run("install", "abc123abc123")
+    assert result.returncode == 0, result.stderr
+    assert "SDK2 + OpenCV OK" in result.stdout
+    assert (base / "REVISION").read_text().strip() == "abc123abc123"
+    assert (config / "orin.env").read_text() == settings
+
+
+def test_private_sdk_does_not_leak_into_foxy(monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", "private/SDK:foxy")
+    monkeypatch.setenv("CYCLONEDDS_HOME", "private/dds")
+    monkeypatch.setenv("DUPLEX_ROS_PYTHONPATH", "foxy")
+    monkeypatch.setenv("DUPLEX_ROS_CYCLONEDDS_HOME", "")
+    env = ros_environment()
+    assert env["PYTHONPATH"] == "foxy"
+    assert "CYCLONEDDS_HOME" not in env and "DUPLEX_ROS_CYCLONEDDS_HOME" not in env
+    assert os.environ["CYCLONEDDS_HOME"] == "private/dds"
 
 
 def test_auth_and_pair_once(tmp_path, monkeypatch):

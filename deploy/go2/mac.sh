@@ -9,6 +9,15 @@ target='$HOME/.local/share/duplexnav-go2'
 wheel=websockets-13.1-py3-none-any.whl
 digest=a9a396a6ad26130cdae92ae10c36af09d9bfe6cafe69670fd3b6da9b07b4044f
 ssh_options=(-o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no)
+fetch_verified() {
+  local checksum=$1 file=$2 url=$3
+  if ! printf '%s  %s\n' "$checksum" "$file" | shasum -a 256 -c - >/dev/null 2>&1; then
+    echo "下载 ${file##*/}"
+    curl --fail --location --silent --show-error --retry 2 --max-time 150 -o "$file.part" "$url"
+    printf '%s  %s\n' "$checksum" "$file.part" | shasum -a 256 -c -
+    mv "$file.part" "$file"
+  fi
+}
 case "$cmd" in
   setup)
     read -rp 'GPU 的 SSH 别名或地址（例如 root@localhost:2223）> ' gpu
@@ -19,8 +28,8 @@ case "$cmd" in
     printf '%s\n%s\n' "$gpu" "$orin" > hosts.local
     echo '已保存到 deploy/go2/hosts.local。开启 VPN 后运行 bash deploy/go2/mac.sh doctor'
     exit ;;
-  doctor|install|check|tunnel|probe|shadow|drive) ;;
-  *) echo 'bash deploy/go2/mac.sh setup | doctor | install | check | tunnel | probe | shadow | drive'
+  doctor|install|sdk|check|tunnel|probe|shadow|drive) ;;
+  *) echo 'bash deploy/go2/mac.sh setup | doctor | install | sdk | check | tunnel | probe | shadow | drive'
      exit 2 ;;
 esac
 if [[ -r hosts.local ]]; then
@@ -46,15 +55,20 @@ case "$cmd" in
   tunnel)
     echo '保持此窗口开启。另开终端运行 bash deploy/go2/mac.sh probe'
     exec ssh "${ssh_options[@]}" -NT -L 127.0.0.1:7861:127.0.0.1:7861 "$gpu" ;;
-  install)
-    if [[ ! -f $wheel ]]; then
-      curl -fLsS --max-time 90 -o "$wheel.part" "https://files.pythonhosted.org/packages/56/27/96a5cd2626d11c8280656c6c71d8ab50fe006490ef9971ccd154e0c42cd2/$wheel"
-      mv "$wheel.part" "$wheel"
+  install|sdk)
+    fetch_verified "$digest" "$wheel" "https://files.pythonhosted.org/packages/56/27/96a5cd2626d11c8280656c6c71d8ab50fe006490ef9971ccd154e0c42cd2/$wheel"
+    payload=(orin.sh orin.example safety.example.json "$wheel")
+    if [[ $cmd == sdk ]]; then
+      mkdir -p sdk-cache
+      payload+=(sdk.sh sdk.lock)
+      while read -r checksum file url; do
+        fetch_verified "$checksum" "sdk-cache/$file" "$url"
+        payload+=("sdk-cache/$file")
+      done < sdk.lock
     fi
-    printf '%s  %s\n' "$digest" "$wheel" | shasum -a 256 -c -
-    COPYFILE_DISABLE=1 tar -czf - orin.sh orin.example safety.example.json "$wheel" \
+    COPYFILE_DISABLE=1 tar -czf - "${payload[@]}" \
       -C "$repo" adapters/__init__.py adapters/go2/{__init__,agent,control,lidar,sensors,velocity}.py |
-      ssh "${ssh_options[@]}" "$orin" "umask 077 && mkdir -p \"$target\" && cd \"$target\" && tar -xzf - && bash orin.sh install $revision"
+      ssh "${ssh_options[@]}" "$orin" "umask 077 && mkdir -p \"$target\" && cd \"$target\" && tar -xzf - && bash orin.sh $cmd $revision"
     ;;
   check)
     exec ssh "${ssh_options[@]}" -t "$orin" "cd \"$target\" && bash orin.sh check" ;;

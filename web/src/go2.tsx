@@ -464,7 +464,7 @@ function Guide({
           ],
           [
             '安装并自检',
-            '将当前仓库中的采集器同步到 Orin，检查相机、DDS 和雷达。',
+            '同步采集器，检查相机、DDS 和雷达。如果提示缺少 unitree_sdk2py，请在 Mac 先执行 bash deploy/go2/mac.sh sdk。',
             'bash deploy/go2/mac.sh install && bash deploy/go2/mac.sh check',
           ],
           [

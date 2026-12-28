@@ -32,6 +32,20 @@ def motion_client():
     return client
 
 
+def ros_environment():
+    """Keep the collector's private SDK packages out of Foxy's Python and DDS paths."""
+    env = os.environ.copy()
+    env.pop("VIRTUAL_ENV", None)
+    for key in ("PYTHONPATH", "CYCLONEDDS_HOME"):
+        original = env.pop("DUPLEX_ROS_" + key, None)
+        if original is not None:
+            if original:
+                env[key] = original
+            else:
+                env.pop(key, None)
+    return env
+
+
 class Native:
     def __init__(self, interface, topic, config=None, drive=False, *, ros_python="/usr/bin/python3"):
         from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
@@ -76,10 +90,9 @@ class Native:
             args = [ros_python, "-m", "adapters.go2.lidar", topic]
             if calibration:
                 args += ["--calibration", json.dumps(calibration)]
-            env = os.environ.copy()
-            # An inherited venv must not change the Python ABI for rclpy.
-            env.pop("VIRTUAL_ENV", None)
-            self.cloud_process = subprocess.Popen(args, stdout=subprocess.PIPE, text=True, env=env)
+            self.cloud_process = subprocess.Popen(
+                args, stdout=subprocess.PIPE, text=True, env=ros_environment()
+            )
             threading.Thread(target=self._read_ranges, daemon=True).start()
 
     def _read_ranges(self):

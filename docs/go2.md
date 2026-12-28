@@ -73,14 +73,33 @@ bash deploy/go2/mac.sh tunnel
 在 Mac 终端 B 进入同一项目根目录运行。安装使用 SSH 和 tar，目标是 Orin 登录用户的 `~/.local/share/duplexnav-go2`，配置在 `~/.config/duplexnav-go2`。重复安装会更新采集器并保留已有设置。更新前先结束采集进程。
 
 ```bash
-bash deploy/go2/mac.sh install
-bash deploy/go2/mac.sh check
+bash deploy/go2/mac.sh install && bash deploy/go2/mac.sh check
 bash deploy/go2/mac.sh probe
 ```
 
 `install` 不需要 sudo，不替换机载 Python、ROS 或 SDK。只传白名单中的文件。采集器使用 Python 3.8 及以上，通过独立的 [websockets 13.1 纯 Python wheel](https://pypi.org/project/websockets/13.1/#files) 建立连接。Mac 首次安装时下载依赖到 `deploy/go2/`，Git 会忽略该文件。离线环境可以提前把 `websockets-13.1-py3-none-any.whl` 放在该目录。Mac 和 Orin 均校验文件摘要。Orin 已具备 SDK 和 ROS 时不需要访问外网。
 
-**核对传感器所用网卡。** Wi-Fi 地址只用于 SSH。采集器通过 `ip -j route get 192.168.123.161` 查找源地址为 `192.168.123.*` 的直连路由。这个地址仅用于选路查询，不会向它发送控制指令。路由不符合时采集器要求指定网卡。不要为此修改当前 SSH 使用的地址或路由。
+### 修复 Orin 缺少 unitree_sdk2py
+
+`probe` 显示 `Orin -> Mac -> GPU -> Mac -> Orin OK` 后正常退出，说明 SSH 转发可用。它不加载 SDK2。若 `shadow` 报 `ModuleNotFoundError: No module named 'unitree_sdk2py'`，说明 Orin 上启动采集器的 Python 无法导入 SDK。旧版安装中途退出时还会显示 `Orin · DuplexNav unknown`。
+
+先同步镜像仓库的最新提交。如果 Mac 的 `origin` 已指向镜像，执行 `git pull --ff-only`。如果指向其他远端，使用第 1 步生成的 SSH 仓库地址执行 `git pull --ff-only <SSH仓库地址> master`。随后在 **Mac 项目根目录**运行以下命令。保留转发窗口，先退出正在运行的采集器。
+
+```bash
+bash deploy/go2/mac.sh sdk &&
+bash deploy/go2/mac.sh check &&
+bash deploy/go2/mac.sh shadow
+```
+
+- `sdk` 包含同步和安装采集器的步骤。它先检查 `orin.env` 指定的解释器。使用默认值时，还检查 `~/.venvs/go2/bin/python`、当前 `python3`，再检查项目的私有依赖目录。如果 SDK 已安装在其他环境，可指定 `SDK_PYTHON` 的绝对路径后重跑 `install`，无需构建。Mac 的 Conda 环境不会改变 Orin 的解释器。
+- Mac 将 [SDK2 源码](https://github.com/unitreerobotics/unitree_sdk2_python/tree/814556d15970dd2ecf1c9984e845ca02ab07e206)、[Cyclone DDS 0.10.5 原生库](https://github.com/eclipse-cyclonedds/cyclonedds/tree/abb064e35b6fbc79554c255ff8b371333e87b029)、[0.10.2 Python 绑定](https://pypi.org/project/cyclonedds/0.10.2/) 和构建依赖下载到 `deploy/go2/sdk-cache/`，依照 [sdk.lock](../deploy/go2/sdk.lock) 校验后通过 SSH 传输。Mac 无法访问下载站时可按清单中的文件名预填缓存。Orin 端再次校验，按需在本机编译，不依赖 Orin 联网。
+- 依赖只装到 `~/.local/share/duplexnav-go2/sdk2/`，通过采集器进程的环境变量加载。普通终端直接运行 `python3 -c 'import unitree_sdk2py'` 可能仍找不到它。请用 `bash deploy/go2/mac.sh doctor` 验收。脚本保留现有配置，使用机载 OpenCV 和 NumPy，不改系统 Python、ROS 或 Foxy 的 DDS 库。
+- 首次编译需要 C 编译器、make、CMake 3.16 及以上、对应 Python 的开发头文件。如果提示缺少工具或 `Python.h`，默认 Ubuntu 系统解释器可在有权限的 Orin 终端用 `sudo apt-get install build-essential cmake python3-dev` 补齐，再从 Mac 重试。若缺少 `cv2` 或 `numpy`，先核对 Jetson 预装包与解释器。若报错来自 `rclpy`，请单独核对 Foxy 初始化脚本和 `ROS_PYTHON`。
+- 应依次看到 `ROS PointCloud2 OK`、`SDK2 + OpenCV OK`、`Go2 collector ready`。只有安装检查全部成功才写入版本号。之后检查实际传感器读数，`shadow` 提示输入配对码时再去网页生成，以免编译期间过期。
+
+### 核对传感器所用网卡
+
+Wi-Fi 地址只用于 SSH。采集器通过 `ip -j route get 192.168.123.161` 查找源地址为 `192.168.123.*` 的直连路由。这个地址仅用于选路查询，不会向它发送控制指令。路由不符合时采集器要求指定网卡。不要为此修改当前 SSH 使用的地址或路由。
 
 遇到缺失依赖、话题或路由，在 **Orin** 的 SSH 终端里执行以下只读检查，按本机输出编辑配置。
 
@@ -107,16 +126,7 @@ nano ~/.config/duplexnav-go2/orin.env
 
 原生相机通过 [SDK2 VideoClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/unitree_sdk2py/go2/video/video_client.py) 拉取，运动状态订阅 `rt/sportmodestate` 和 `rt/lf/sportmodestate`，遥控器订阅 `rt/wirelesscontroller`。没有 ROS 图像话题不影响该相机通道。雷达依赖 [宇树 ROS 2 工作区和原生雷达话题](https://github.com/unitreerobotics/unitree_ros2)。如需启用原生雷达，请按本机型号和固件的厂商说明操作。
 
-如果设备自带的 SDK 在其他 Python 环境，优先将 `SDK_PYTHON` 指向该解释器。确实缺少 SDK 时，在允许安装依赖的 Orin 用户环境中按 [宇树 SDK2 Python 安装说明](https://github.com/unitreerobotics/unitree_sdk2_python) 核对兼容版本和 Cyclone DDS 库。以下示例需要 Orin 能访问相应软件源，已装好兼容 Cyclone DDS 且支持 venv。
-
-```bash
-python3 -m venv --system-site-packages "$HOME/.venvs/go2"
-git clone https://github.com/unitreerobotics/unitree_sdk2_python.git "$HOME/unitree_sdk2_python"
-"$HOME/.venvs/go2/bin/python" -m pip install -e "$HOME/unitree_sdk2_python"
-"$HOME/.venvs/go2/bin/python" -c 'import cv2, numpy, unitree_sdk2py'
-```
-
-将 `SDK_PYTHON` 设置为新建解释器的绝对路径，再从 Mac 重跑 `doctor`、`install` 和 `check`。若提示找不到 Cyclone DDS，根据厂商文档设置 `CYCLONEDDS_HOME`。不要用 pip 替换 Foxy 系统的 rclpy。
+也可参考 [宇树 SDK2 Python 安装说明](https://github.com/unitreerobotics/unitree_sdk2_python) 管理自有环境。手动编译后将 `SDK_PYTHON` 指向该环境的 Python，按需要在 `orin.env` 中导出 `CYCLONEDDS_HOME`。
 
 **验收读数**
 
