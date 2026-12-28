@@ -94,7 +94,22 @@ def preview_line(ctrl, proposal, limits):
     )
 
 
-def stream(source, link, hello, *, limit=None, preview_limits=None, cancel=None):
+def wait_for_frame(ctrl, done, captured, new_plan):
+    # The server can't start the next prediction until a frame carries the
+    # executed receipt. Advance only that frame, never synthesize an ack.
+    deadline = captured + 0.16
+    if new_plan and ctrl.active:
+        done.wait(max(0, captured + 0.09 - time.monotonic()))
+        while not done.is_set() and ctrl.receipt == "queued":
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            done.wait(min(0.005, left))
+    else:
+        done.wait(max(0, deadline - time.monotonic()))
+
+
+def stream(source, link, hello, *, limit=None, preview_limits=None, cancel=None, portal=False):
     ctrl = source.ctrl
     done = threading.Event()
 
@@ -122,6 +137,11 @@ def stream(source, link, hello, *, limit=None, preview_limits=None, cancel=None)
                 break
             seq += 1
             frame = packet(ctrl, seq, captured, pose, jpeg, rtt)
+            telemetry = frame["telemetry"]
+            if portal and telemetry["trip"] == "trajectory" and ctrl.trajectory_reason:
+                # Preserve the machine-readable block. The gateway displays
+                # the trip text in its event history, including the source ID.
+                telemetry["trip"] = f"轨迹 #{telemetry['ack']} · {ctrl.trajectory_reason}"[:40]
             if hello["mode"] == "shadow" and frame["telemetry"]["keys"] is None:
                 preview = getattr(source, "preview", None)
                 if preview is not None:
@@ -134,6 +154,13 @@ def stream(source, link, hello, *, limit=None, preview_limits=None, cancel=None)
             ctrl.receive(answer, seq)
             if hello["mode"] == "shadow" and preview_limits is not None and ctrl.ack != previous_ack:
                 print(preview_line(ctrl, answer["plan"], preview_limits), flush=True)
+            if portal and ctrl.trip in {"trajectory", "expired"} and not ctrl.armed and not ctrl.active:
+                # No rearm: the controller retains the latched trip and rejects
+                # all proposals. Keep the diagnostic view at a reduced rate.
+                if telemetry["block"] != ctrl.trip:
+                    continue
+                done.wait(0.45)
+                continue
             if ctrl.trip:
                 print("Local interlock latched:", ctrl.trip, "· closing session", flush=True)
                 # Report the latched reason to the console before leaving the link.
@@ -141,7 +168,7 @@ def stream(source, link, hello, *, limit=None, preview_limits=None, cancel=None)
                 break
             if seq == 1 or seq % 30 == 0:
                 print("Frame", seq, "RTT", rtt, "ms", ctrl.receipt, ctrl.block(), flush=True)
-            done.wait(max(0, 0.16 - (time.monotonic() - captured)))
+            wait_for_frame(ctrl, done, captured, ctrl.ack != previous_ack)
     finally:
         done.set()
         ctrl.stop()
@@ -291,11 +318,12 @@ def portal_stream(source, link, hello):
         finally:
             if not done.is_set():
                 ctrl.stop("link")
+                done.set()
 
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
     try:
-        stream(source, link, hello)
+        stream(source, link, hello, cancel=done, portal=True)
     finally:
         done.set()
         watcher.join(timeout=1)

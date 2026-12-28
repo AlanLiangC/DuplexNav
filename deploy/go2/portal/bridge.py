@@ -64,13 +64,13 @@ def defaults():
     return {"gpu": gpu.removeprefix("ssh://"), "robot": robot.removeprefix("ssh://")}
 
 
-def gateway(path, *, cookie="", challenge="", pair=False):
+def gateway(path, *, cookie="", challenge="", pair=False, port=GATEWAY):
     headers = {"X-Duplex-Client": "cli", "X-Duplex-Tab": secrets.token_hex(16)}
     if cookie:
         headers["Cookie"] = "duplex_session=" + cookie
     if challenge:
         headers["X-Duplex-Challenge"] = challenge
-    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", GATEWAY, timeout=4)) as conn:
+    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=4)) as conn:
         body = None
         if pair:
             headers["Content-Type"] = "application/json"
@@ -90,6 +90,13 @@ def port_in_use():
     with contextlib.closing(socket.socket()) as sock:
         sock.settimeout(1)
         return sock.connect_ex(("127.0.0.1", GATEWAY)) == 0
+
+
+def private_port():
+    # OpenSSH binds this port next. ExitOnForwardFailure makes a bind race fatal.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
 
 def robot_route(host):
@@ -198,10 +205,13 @@ class Tunnel:
                         ("Connection refused", "连接被拒绝，请检查 SSH 端口。"),
                         ("GetImageSample failed", "前视相机取帧失败，检查机身视频服务。"),
                         ("No module named", "缺少运行依赖，请检查部署版本。"),
+                        ("Local interlock latched: link", REASONS["link"]),
+                        ("Local interlock latched: expired", REASONS["expired"]),
                         ("Local interlock latched", "机载保护已锁定，请现场确认停稳并检查设备。"),
                     ):
                         if key in line:
                             self.error = self.label + " · " + reason
+                            break
                     self.condition.notify_all()
         finally:
             with self.condition:
@@ -243,14 +253,20 @@ REASONS = {
     "avoidance": "等待机身确认避障状态",
     "avoidance_off": "机身避障已关闭，运动输出已锁定",
     "avoidance_unknown": "机身避障状态未确认，运动输出已锁定",
-    "link": "机载通信中断",
+    "link": "机载通信中断，请确认停稳并检查 Wi-Fi 和 GPU 隧道。",
     "trajectory": "轨迹异常",
-    "expired": "轨迹已过期",
+    "expired": "轨迹源帧已过期或不可用，已停止执行。请检查相机和轨迹往返延迟。",
     "sdk": "运动服务异常",
 }
 
 
 def assess(s, device_id, switch):
+    if not s.get("id") and s.get("events"):
+        # The gateway can receive the trip before SSH stdout reaches the Mac.
+        reason = s["events"][0]["text"]
+        for code in ("expired", "link"):
+            if reason == "Orin 保护锁定 · " + code:
+                raise Problem("Go2 · " + REASONS[code])
     if s.get("id") != device_id or (s.get("device") or {}).get("mode") != "live":
         raise Problem("当前实机配对已断开或被替换。")
     t = s.get("telemetry") or {}
@@ -262,6 +278,14 @@ def assess(s, device_id, switch):
         block=t.get("trip") or t.get("block"),
         busy=bool(s.get("policy")),
     )
+    if t.get("block") in {"trajectory", "expired"} and t.get("trip"):
+        detail = REASONS.get(t["trip"], t["trip"])
+        return dict(
+            info,
+            phase="ready",
+            block=t["block"],
+            message=f"{detail} · 运动已锁定。可查看画面，确认停稳后断开并重新配对。",
+        )
     if t.get("trip"):
         raise Problem("机载保护已锁定 · " + REASONS.get(t["trip"], "请核对设备状态"))
     if not t or s.get("age") is None or s["age"] >= 750 or not s["seq"]:
@@ -289,6 +313,9 @@ def validate(data):
 
 
 class Session:
+    edge_port = GATEWAY
+    browser_port = GATEWAY
+
     def __init__(self, data):
         validate(data)
         self.info = dict(phase="gpu", message="正在验证 GPU 与导航服务")
@@ -319,16 +346,24 @@ class Session:
                 info.update(phase="waiting", message="正在复核连接")
             return info
 
-    def verify(self):
-        proof = gateway("health", challenge=self.challenge)
+    def verify(self, port=None):
+        proof = gateway("health", challenge=self.challenge, port=port or self.edge_port)
         if not proof or not secrets.compare_digest(proof, self.proof):
-            raise Problem("Mac 的 7861 未指向所选 GPU，请检查端口转发。")
+            raise Problem("Mac 转发未指向所选 GPU，请检查端口转发。")
+
+    def verify_routes(self):
+        self.verify()
+        if self.browser_port != self.edge_port:
+            self.verify(self.browser_port)
+
+    def edge(self, path, *, pair=False):
+        return gateway(path, cookie=self.cookie, port=self.edge_port, pair=pair)
 
     def enter(self):
         if self.snapshot()["phase"] != "ready" or self.cancel.is_set():
             raise Problem("设备状态有变化，请等待连接完成。")
-        self.verify()
-        state = gateway("go2", cookie=self.cookie)
+        self.verify_routes()
+        state = gateway("go2", cookie=self.cookie, port=self.browser_port)
         if assess(state, self.device_id, self.snapshot().get("avoidance"))["phase"] != "ready":
             raise Problem("设备状态有变化，请等待连接完成。")
         return self.cookie
@@ -346,9 +381,9 @@ class Session:
             try:
                 if check_health or attempt:
                     self.verify()
-                if check_health and not gateway("health", cookie=self.cookie)["services"].get("nav"):
+                if check_health and not self.edge("health")["services"].get("nav"):
                     raise Problem("远程导航服务已离线。")
-                return assess(gateway("go2", cookie=self.cookie), robot.paired, robot.avoidance)
+                return assess(self.edge("go2"), robot.paired, robot.avoidance)
             except (OSError, http.client.HTTPException) as exc:
                 self.enable.clear()
                 if not retry or attempt or robot.error:
@@ -367,7 +402,13 @@ class Session:
                 raise Problem("未检测到 7861 转发。可改为自动建立。")
             if mode == "new" and reuse:
                 raise Problem("7861 已占用，请选自动或复用现有转发。")
-            forward = [] if reuse else ["-L", "127.0.0.1:7861:127.0.0.1:7861"]
+            # Keep Orin traffic off an existing IDE tunnel. The portal already
+            # owns a separate SSH connection to the GPU for authentication.
+            self.edge_port = private_port() if reuse else GATEWAY
+            # Never put video on the IDE's SSH connection unless the user
+            # explicitly chose to reuse that browser forward.
+            self.browser_port = GATEWAY if mode == "existing" else self.edge_port
+            forward = ["-L", f"127.0.0.1:{self.edge_port}:127.0.0.1:{GATEWAY}"]
             gpu = Tunnel(
                 data["gpu"],
                 data.pop("gpuPassword", ""),
@@ -378,18 +419,23 @@ class Session:
             self.proof, self.cookie = gpu.login
             if not re.fullmatch(r"[a-zA-Z0-9_.-]{24,140}", self.cookie):
                 raise Problem("GPU 返回的会话格式不正确。")
-            self.verify()
-            if not gateway("health", cookie=self.cookie)["services"].get("nav"):
+            self.verify_routes()
+            if not self.edge("health")["services"].get("nav"):
                 raise Problem("GPU 网关在线，LightNav 服务尚未就绪。")
-            if gateway("go2", cookie=self.cookie)["device"]:
+            if self.edge("go2")["device"]:
                 raise Problem("7861 已有设备连接，请先在导航页断开原设备。")
             if self.cancel.is_set():
                 return
-            self.update(phase="robot", message="正在连接 Go2 并启动实机客户端", reuse=reuse)
+            self.update(
+                phase="robot",
+                message="正在连接 Go2 并启动实机客户端",
+                reuse=mode == "existing",
+                dedicated=self.browser_port != GATEWAY,
+            )
             robot = Tunnel(
                 data["robot"],
                 data.pop("robotPassword", ""),
-                ["-R", "127.0.0.1:17861:127.0.0.1:7861"],
+                ["-R", f"127.0.0.1:17861:127.0.0.1:{self.edge_port}"],
                 ORIN,
                 "Go2",
             )
@@ -397,7 +443,7 @@ class Session:
                 return
             self.update(phase="pair", message="正在配对 Orin 与工作台")
             self.verify()
-            code = gateway("go2/action", cookie=self.cookie, pair=True)["code"]
+            code = self.edge("go2/action", pair=True)["code"]
             if not re.fullmatch(r"[a-zA-Z0-9_-]{32}", code):
                 raise Problem("一次性配对码格式异常。")
             robot.send(code)

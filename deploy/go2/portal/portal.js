@@ -61,7 +61,9 @@ function render(s) {
   node('gpu', online ? 'LightNav 在线' : phase === 'gpu' ? '验证中' : '待连接', online, phase === 'gpu')
   node(
     'mac',
-    online ? (s.reuse ? '已复用 7861' : '已建立 7861') : s.port ? '已检测到 7861' : '等待转发',
+    online
+      ? (s.dedicated ? '独立 SSH 隧道' : s.reuse ? '已复用 7861' : '已建立 7861')
+      : s.port ? '已检测到 7861' : '等待转发',
     online || s.port,
   )
   node(

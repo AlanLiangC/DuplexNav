@@ -409,6 +409,51 @@ def test_generation_mismatch_and_hold_disarm():
     assert c.trip == "protocol"
 
 
+@pytest.mark.parametrize(
+    "points,pose,why",
+    [
+        ([[-0.30, 0, 0]], POSE, "后方"),
+        ([[0.1, 0, 0]], [0.09, 0, 0], "末端"),
+        (POINTS, [0.23, 0, 0], "位姿"),
+        ([[0, 0, 0]], POSE, "有效位移"),
+        ([[0, 0, 0.3], [0, 0, 0.6], [-0.3, 0, 0.6]], POSE, "不一致"),
+        ([[0, 0, 0.3], [0, 0, 0.6], [0.3, 0.2, 0.6]], [0.06, 0, 0], "位置偏移"),
+        ([[float("nan"), 0, 0]], POSE, "数据异常"),
+    ],
+)
+def test_trajectory_stop_explains_refusal_without_rearming(points, pose, why):
+    c = moving()
+    c.state["pose"] = pose
+    c.plan = (c.clock(), POSE, points)
+    c.tick()
+    assert c.trip == "trajectory" and why in c.trajectory_reason
+    assert c.motor.sent[-1] == "stop" and not c.active and not c.armed
+    length = len(c.motor.sent)
+    c.remember(2, c.clock(), pose)
+    c.receive(proposal(2), 2)
+    c.tick()
+    assert len(c.motor.sent) == length and c.trip == "trajectory"
+
+
+@pytest.mark.parametrize("fault", ["trajectory", "expired"])
+def test_portal_trajectory_stop_keeps_diagnostics_and_rejects_motion(fault):
+    ctrl = moving()
+    ctrl.plan = (ctrl.clock() - (1 if fault == "expired" else 0), POSE, [[-0.3, 0, 0]])
+    ctrl.tick()
+    length = len(ctrl.motor.sent)
+    hello = dict(HELLO, mode="live")
+    replies = iter([dict(hello, id="test"), proposal(1), proposal(2)])
+    sent = []
+    link = SimpleNamespace(send=sent.append, recv=lambda timeout: json.dumps(next(replies)))
+    agent.stream(SimpleNamespace(ctrl=ctrl, image=lambda: b"jpg"), link, hello, portal=True, limit=2)
+    assert len(sent) == 3 and len(ctrl.motor.sent) == length
+    for raw in sent[1:]:
+        telemetry = json.loads(raw)["telemetry"]
+        assert telemetry["block"] == fault
+        assert ("后方" in telemetry["trip"]) if fault == "trajectory" else telemetry["trip"] == "expired"
+        assert telemetry["receipt"] == "halt"
+
+
 def test_follow_compensates_and_refuses_reverse():
     assert follow([[-0.3, 0, 0]], POSE, POSE, LIMITS) == Velocity()
     assert follow([[0, 0, 0.7]], POSE, POSE, LIMITS) == Velocity(0, 0.2)
@@ -767,6 +812,11 @@ def test_auth_and_pair_once(tmp_path, monkeypatch):
                 snapshot = w.receive_json()
                 assert snapshot["image"] == data["image"]
                 assert code not in str(snapshot)
+                w.send_json(dict(visible=False, tab=USER[1], last=""))
+                hidden = w.receive_json()
+                assert not hidden["image"] and not hidden["key"]
+                w.send_json(dict(visible=True, tab=USER[1], last=hidden["key"]))
+                assert w.receive_json()["image"] == data["image"]
             e.send_json(data)
             with pytest.raises(WebSocketDisconnect):
                 e.receive_json()
@@ -791,6 +841,94 @@ class Navigator:
 
     def close(self):
         pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["trajectory", "expired"])
+async def test_faulted_view_holds_without_restarting(tmp_path, fault):
+    hub = Hub(tmp_path, clock=Clock())
+    device = hub.connect(Hello(**dict(HELLO, mode="live")))
+    hub.watchers[USER] = hub.clock() + 8
+    first = Sample(seq=1, captured=1, image=jpeg(), revision=0, telemetry={"block": ""})
+    await hub.edge_reply(first)
+    start = Action(op="start", device=device, confirm_live=True, text="fixture")
+    hub.command(start, USER)
+    detail = "轨迹 #1 · 目标点位于机身后方" if fault == "trajectory" else fault
+    for seq in (2, 3):
+        frame = Sample(
+            seq=seq,
+            captured=seq,
+            image=jpeg(),
+            revision=hub.revision,
+            telemetry=dict(ack=1, receipt="halt", block=fault, trip=detail),
+        )
+        reply = await hub.edge_reply(frame)
+        assert not reply["run"] and not reply["plan"] and hub.id == device
+        assert "运动锁定" in hub.events[0]["text"]
+        with pytest.raises(HTTPException):
+            hub.command(Action(op="resume", device=device, confirm_live=True, revision=hub.revision), USER)
+    assert len([e for e in hub.events if "运动锁定" in e["text"]]) == 1
+    hub.detach("test")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["ready", "hold", "lease", "timeout", "disconnect"])
+async def test_result_during_upload(tmp_path, monkeypatch, case):
+    nav = Navigator()
+    hub = Hub(tmp_path, lambda *a, **kw: FieldPolicy(*a, navigator=nav, **kw), clock=Clock())
+    device = hub.connect(Hello(**HELLO))
+
+    def frame(seq):
+        return Sample(seq=seq, captured=seq, image=jpeg(), revision=hub.revision, telemetry={}, rtt=24)
+
+    await hub.edge_reply(frame(1))
+    hub.command(Action(op="start", text="test", device=device), USER)
+    assert (await hub.edge_reply(frame(2)))["plan"] is None
+    task = hub.policy.pending
+    assert task is not None
+    monkeypatch.setattr("gateway.go2.RESULT_GRACE", 0.001 if case == "timeout" else 0.5)
+
+    def during_wait():
+        if case == "hold":
+            hub.hold("test")
+        if case == "lease":
+            hub.clock.now += 2
+        if case == "disconnect":
+            hub.detach("test")
+        if case != "timeout":
+            nav.ready.set()
+
+    asyncio.get_running_loop().call_soon(during_wait)
+    try:
+        if case == "disconnect":
+            with pytest.raises(ValueError, match="device changed"):
+                await hub.edge_reply(frame(3))
+            return
+        reply = await hub.edge_reply(frame(3))
+        if case == "ready":
+            assert reply["plan"]["source"] == 2 and reply["seq"] == 3
+        elif case == "timeout":
+            assert reply["run"] and reply["plan"] is None and not task.done()
+        else:
+            assert not reply["run"] and reply["plan"] is None
+    finally:
+        nav.ready.set()
+        await asyncio.gather(task, return_exceptions=True)
+        if hub.id:
+            hub.detach("test")
+
+
+def test_only_advance_a_new_confirmed_receipt(monkeypatch):
+    clock = Clock()
+    ctrl = SimpleNamespace(active=True, receipt="sent")
+    done = SimpleNamespace(wait=lambda dt: setattr(clock, "now", clock.now + dt), is_set=lambda: False)
+    monkeypatch.setattr(agent, "time", SimpleNamespace(monotonic=clock))
+    for new, receipt, delay in [(False, "sent", 0.16), (True, "sent", 0.09), (True, "queued", 0.16)]:
+        start = clock()
+        ctrl.receipt = receipt
+        agent.wait_for_frame(ctrl, done, start, new)
+        assert clock() - start == pytest.approx(delay)
+        assert ctrl.receipt == receipt
 
 
 @pytest.mark.asyncio

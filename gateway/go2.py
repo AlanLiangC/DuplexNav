@@ -28,6 +28,8 @@ from nav.lightnav import Frame
 PROTOCOL = "go2.v1"
 OPERATOR_TTL = 1.8
 STALE_FRAME = 0.75
+# Only join an older prediction near completion, never wait for a new one.
+RESULT_GRACE = 0.035
 Distance = Annotated[float, Field(ge=0, le=100)]
 
 
@@ -257,15 +259,48 @@ class Hub:
         if t.pose and (not self.trace or math.dist(self.trace[-1][:2], t.pose[:2]) >= 0.02):
             self.trace.append(t.pose)
         if self.hello.mode == "live" and (t.block or t.trip):
-            self.hold("本地保护 · " + (t.trip or t.block))
+            reason = "本地保护 · " + (t.trip or t.block)
+            if t.trip and t.block in {"trajectory", "expired"}:
+                fault = "轨迹源帧过期或不可用" if t.block == "expired" else t.trip
+                reason = f"{fault} · 运动锁定，确认停稳后断开并重新配对"
+                if (not prev or not prev.telemetry.trip) and (
+                    not self.policy or self.policy.r.state != "RUNNING"
+                ):
+                    self.log(reason, "warn")
+            self.hold(reason)
         p = self.policy
         if p and s.revision == self.revision and p.r.state in {"RUNNING", "HOLD_PENDING", "HELD"}:
             p.observe(Frame(f"rgb-{s.seq}", s.seq, s.captured, jpeg), t.ack, t.receipt)
+        return self.reply(s)
+
+    def reply(self, s):
         self.check()
+        p = self.policy
         running = bool(
             p and p.r.state == "RUNNING" and s.revision == self.revision and not (p.last and p.last["stop"])
         )
         return dict(seq=s.seq, revision=self.revision, run=running, plan=p.waiting if running else None)
+
+    async def edge_reply(self, s):
+        """Catch a result that just missed this upload without queuing more frames."""
+        device, policy = self.id, self.policy
+        pending = policy.pending if policy else None
+        reply = self.sample(s)
+        if (
+            pending is not None
+            and policy.pending is pending
+            and reply["run"]
+            and reply["plan"] is None
+            and s.rtt is not None
+            and s.rtt < 120
+        ):
+            # A timeout must not cancel inference. Recheck the operator lease,
+            # task revision, STOP and connection identity after yielding.
+            await asyncio.wait({pending}, timeout=RESULT_GRACE)
+            if self.id != device or self.last_packet is not s:
+                raise ValueError("device changed while awaiting prediction")
+            return self.reply(s)
+        return reply
 
     def snapshot(self, who, last="", *, include_image=True):
         self.check()
@@ -451,7 +486,11 @@ def routes(hub: Hub, access):
                         hub.lease = hub.clock() + OPERATOR_TTL
                     else:
                         hub.hold("控制页已切入后台")
-                await ws.send_json(hub.snapshot(who, poll.last))
+                snapshot = hub.snapshot(who, poll.last, include_image=poll.visible)
+                if not poll.visible:
+                    # A hidden tab hasn't received the JPEG for this key.
+                    snapshot["key"] = ""
+                await ws.send_json(snapshot)
                 await asyncio.sleep(0.06)
         except (WebSocketDisconnect, TimeoutError, RuntimeError):
             return
@@ -481,7 +520,15 @@ def routes(hub: Hub, access):
                 if isinstance(data, dict) and "trip" in data:
                     reason = "Orin 保护锁定 · " + str(data["trip"])[:40]
                     break
-                await ws.send_json(hub.sample(Sample.model_validate(data)))
+                sample = Sample.model_validate(data)
+                await ws.send_json(await hub.edge_reply(sample))
+                if (
+                    sample.telemetry.block in {"trajectory", "expired"}
+                    and sample.telemetry.trip
+                    and hub.clock() - hub.last_view >= 30
+                ):
+                    reason = "轨迹已锁定，诊断画面无人查看，已断开"
+                    break
             await ws.close()
         except (WebSocketDisconnect, TimeoutError, RuntimeError):
             pass

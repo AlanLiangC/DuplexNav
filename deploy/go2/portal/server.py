@@ -15,9 +15,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 if __package__:
-    from .bridge import ROOT, Problem, Session, defaults, port_in_use, robot_route
+    from .bridge import GATEWAY, ROOT, Problem, Session, defaults, port_in_use, robot_route
 else:
-    from bridge import ROOT, Problem, Session, defaults, port_in_use, robot_route
+    from bridge import GATEWAY, ROOT, Problem, Session, defaults, port_in_use, robot_route
 
 HERE = Path(__file__).resolve().parent
 LOCAL = ROOT / ".local/go2-portal"
@@ -62,7 +62,9 @@ class Portal(ThreadingHTTPServer):
             elif op == "enter":
                 if not s:
                     raise Problem("请先连接。")
-                return {"url": NAV}, "duplex_session=" + s.enter() + "; Path=/; HttpOnly; SameSite=Strict"
+                cookie = s.enter()
+                url = NAV if s.browser_port == GATEWAY else f"http://127.0.0.1:{s.browser_port}/#page=go2"
+                return {"url": url}, "duplex_session=" + cookie + "; Path=/; HttpOnly; SameSite=Strict"
             elif op not in {"state", "disconnect"}:
                 raise Problem("未知操作")
             info = s.snapshot() if s else dict(phase="idle", message="准备连接", **defaults())

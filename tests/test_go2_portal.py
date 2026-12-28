@@ -3,7 +3,6 @@
 import http.client
 import json
 import threading
-
 from types import SimpleNamespace
 
 import pytest
@@ -27,9 +26,61 @@ def test_preserve_ssh_hosts_and_reject_multiline_secrets():
         bridge.validate(dict(gpu="gpu", robot="go2", robotPassword="a\nb"))
 
 
+@pytest.mark.parametrize(
+    "reuse,mode,wrong_browser",
+    [(True, "auto", False), (False, "auto", False), (True, "existing", True), (True, "existing", False)],
+)
+def test_portal_routes_and_verification(monkeypatch, reuse, mode, wrong_browser):
+    routes, reads, closed = {}, [], []
+    port = 54321 if reuse else 7861
+    monkeypatch.setattr(bridge, "port_in_use", lambda: reuse)
+    monkeypatch.setattr(bridge, "private_port", lambda: 54321)
+
+    def tunnel(host, password, forward, command, label):
+        routes[host] = forward
+        return SimpleNamespace(login=("proof", "s" * 32), close=lambda: closed.append(host))
+
+    def request(path, *, port, challenge="", cookie="", pair=False):
+        reads.append((port, path, bool(challenge), pair))
+        if challenge:
+            return "other" if wrong_browser and port == 7861 else "proof"
+        if pair:
+            # End the test before any pairing code can be sent.
+            raise bridge.Problem("fixture finished")
+        return {"services": {"nav": True}, "device": None}
+
+    monkeypatch.setattr(bridge, "Tunnel", tunnel)
+    monkeypatch.setattr(bridge, "gateway", request)
+    session = bridge.Session(dict(gpu="gpu", robot="robot", forward=mode))
+    assert session.finished.wait(2)
+    assert routes["gpu"] == ["-L", f"127.0.0.1:{port}:127.0.0.1:7861"]
+    if wrong_browser:
+        assert closed == ["gpu"] and "robot" not in routes
+        assert all(read[2] for read in reads)
+        assert "未指向所选 GPU" in session.snapshot()["message"]
+        return
+    assert closed == ["robot", "gpu"]
+    assert routes["robot"] == ["-R", f"127.0.0.1:17861:127.0.0.1:{port}"]
+    assert session.browser_port == (7861 if mode == "existing" else port)
+    assert {p for p, _, verify, _ in reads if verify} == {port, session.browser_port}
+    assert all(p == port for p, _, verify, _ in reads if not verify)
+    assert reads[-1] == (port, "go2/action", False, True)
+    assert session.snapshot()["message"] == "fixture finished"
+
+
+@pytest.mark.parametrize("code", ["link", "expired"])
+def test_detached_device_keeps_trip_reason(code):
+    state = dict(id="", events=[{"text": "Orin 保护锁定 · " + code}])
+    with pytest.raises(bridge.Problem, match=bridge.REASONS[code]):
+        bridge.assess(state, "abc", "on")
+
+
 def test_only_fresh_live_device_can_enter():
     sample = dict(id="abc", device=dict(mode="live"), telemetry=dict(block=""), seq=100, age=140)
     assert bridge.assess(sample, "abc", "on")["phase"] == "ready"
+    stopped = dict(sample, telemetry=dict(block="trajectory", trip="轨迹 #41 · 目标点位于机身后方"))
+    info = bridge.assess(stopped, "abc", "on")
+    assert info["phase"] == "ready" and info["block"] == "trajectory" and "#41" in info["message"]
     locked = dict(sample, telemetry=dict(block="avoidance"))
     for switch in ("off", "unavailable"):
         info = bridge.assess(locked, "abc", switch)
@@ -133,7 +184,9 @@ def test_local_auth_and_navigation_handoff(monkeypatch):
             fake.cookie = "test-session"
             portal.session = fake
             fake.device_id = "pair1"
-            sample = dict(id="pair1", device=dict(mode="live"), telemetry=dict(block="avoidance"), seq=3, age=100)
+            sample = dict(
+                id="pair1", device=dict(mode="live"), telemetry=dict(block="avoidance"), seq=3, age=100
+            )
             monkeypatch.setattr(bridge, "gateway", lambda *a, **kw: sample)
             fake.update(phase="ready", avoidance="off", block="avoidance")
             status, result, session = post("enter", cookie=cookie)
@@ -149,12 +202,31 @@ def test_local_auth_and_navigation_handoff(monkeypatch):
             fake.update(phase="ready", avoidance="on", block="")
             sample["telemetry"]["block"] = ""
             assert post("enter", cookie=cookie)[0] == 200
+            fake.edge_port = 51111
+            fake.challenge = "test"
+            fake.proof = "verified"
+            del fake.verify
+
+            def stale_ide(path, *, port, **kwargs):
+                if port == 7861:
+                    assert path == "health" and "cookie" not in kwargs
+                    raise TimeoutError()
+                assert port == fake.edge_port
+                return fake.proof if path == "health" else sample
+
+            monkeypatch.setattr(bridge, "gateway", stale_ide)
+            assert post("enter", cookie=cookie)[0] == 400
+            fake.browser_port = fake.edge_port
+            status, reply, _ = post("enter", cookie=cookie)
+            assert status == 200 and reply["url"] == "http://127.0.0.1:51111/#page=go2"
         finally:
             portal.shutdown()
             thread.join(timeout=2)
 
 
-@pytest.mark.parametrize("busy,block,retry", [(False, "avoidance_off", True), (True, "", False), (False, "", False)])
+@pytest.mark.parametrize(
+    "busy,block,retry", [(False, "avoidance_off", True), (True, "", False), (False, "", False)]
+)
 def test_only_locked_idle_poll_retries_once(monkeypatch, busy, block, retry):
     session = object.__new__(bridge.Session)
     session.lock = threading.Lock()

@@ -120,6 +120,15 @@ def initial_turn(points):
 
 def follow(points, origin, pose, limits):
     """Track a moving look-ahead in the source frame using measured displacement."""
+    return _track(points, origin, pose, limits)[0]
+
+
+class PoseDiscontinuity(ValueError):
+    pass
+
+
+def _track(points, origin, pose, limits):
+    """Return the command and the specific reason if tracking must stop."""
     if (
         not points
         or len(points) > 32
@@ -135,14 +144,16 @@ def follow(points, origin, pose, limits):
     dx, dy, a = pose[0] - origin[0], pose[1] - origin[1], origin[2]
     da = wrap(pose[2] - a)
     if math.hypot(dx, dy) > 0.20 or abs(da) > 0.40:
-        raise ValueError("pose discontinuity")
+        raise PoseDiscontinuity("pose discontinuity")
     yaw = initial_turn(points)
     if yaw is not None:
-        if not yaw or math.hypot(dx, dy) >= TURN_RADIUS_M:
-            return Velocity()
-        return Velocity(0.0, yaw_rate(yaw - da, limits.yaw_rad_s))
+        if not yaw:
+            return Velocity(), "转向序列与后续路径不一致"
+        if math.hypot(dx, dy) >= TURN_RADIUS_M:
+            return Velocity(), "原地转向时位置偏移过大"
+        return Velocity(0.0, yaw_rate(yaw - da, limits.yaw_rad_s)), ""
     if all(math.hypot(*p[:2]) < TURN_RADIUS_M for p in points):
-        return Velocity(0.0, yaw_rate(wrap(points[-1][2] - da), limits.yaw_rad_s))
+        return Velocity(0.0, yaw_rate(wrap(points[-1][2] - da), limits.yaw_rad_s)), ""
 
     forward = dx * math.cos(a) + dy * math.sin(a)
     left = -dx * math.sin(a) + dy * math.cos(a)
@@ -156,10 +167,12 @@ def follow(points, origin, pose, limits):
     distance = math.hypot(x, y)
     angle = wrap(math.atan2(y, x) - da)
     # Do not drive backwards, strafe, or treat a reverse trajectory as a U-turn.
-    if distance <= STOP_M or abs(angle) > math.pi / 2:
-        return Velocity()
+    if distance <= STOP_M:
+        return Velocity(), "已到本段轨迹末端"
+    if abs(angle) > math.pi / 2:
+        return Velocity(), "目标点位于机身后方"
     if abs(angle) > ALIGN_RAD:
-        return Velocity(0.0, yaw_rate(angle, limits.yaw_rad_s))
+        return Velocity(0.0, yaw_rate(angle, limits.yaw_rad_s)), ""
 
     yaw = yaw_rate(angle, limits.moving_yaw_rad_s)
     speed = limits.speed_m_s
@@ -167,7 +180,7 @@ def follow(points, origin, pose, limits):
         speed = limits.slow_speed_m_s
     if distance < APPROACH_M:
         speed *= distance / APPROACH_M
-    return Velocity(speed, yaw)
+    return Velocity(speed, yaw), ""
 
 
 class LocalControl:
@@ -187,6 +200,7 @@ class LocalControl:
         self.state = self.scan = self.remote = None
         self.active = self.armed = False
         self.trip = ""
+        self.trajectory_reason = ""
         self.plan = None
         self.output = Velocity()
         self.receipt = "idle"
@@ -295,6 +309,7 @@ class LocalControl:
                 self.receipt = "preview"
                 return
             if not isinstance(proposal.get("points"), list) or len(proposal["points"]) != 10:
+                self.trajectory_reason = "预测轨迹点数异常"
                 self.stop("trajectory")
                 return
             reason = self.block()
@@ -320,11 +335,15 @@ class LocalControl:
                     self.stop(reason)
                     return
                 try:
-                    command = follow(self.plan[2], self.plan[1], self.state["pose"], self.settings)
-                except (TypeError, ValueError, OverflowError):
+                    command, reason = _track(self.plan[2], self.plan[1], self.state["pose"], self.settings)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    self.trajectory_reason = (
+                        "位姿变化超出源帧范围" if isinstance(exc, PoseDiscontinuity) else "轨迹点数据异常"
+                    )
                     self.stop("trajectory")
                     return
                 if command == Velocity():
+                    self.trajectory_reason = reason or "轨迹未给出有效位移或转角"
                     self.stop("trajectory")
                     return
                 if not self.armed:
