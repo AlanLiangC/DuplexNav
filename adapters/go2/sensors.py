@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from adapters.go2.control import LocalControl, Safety
+from adapters.go2.control import BUTTON_TTL, LINK_TTL, LocalControl, Safety
 from adapters.go2.lidar import validate
 
 
@@ -23,6 +23,31 @@ def latest_state(msg):
     return dict(t=time.monotonic(), pose=pose, speed=speed, mode=int(msg.mode), error=int(msg.error_code))
 
 
+class RemotePreview:
+    """LowState can repeat the last radio payload. Never use it to authorize motion."""
+
+    def __init__(self):
+        self.sample = None
+        self.tick = None
+
+    def observe(self, msg):
+        data = bytes(msg.wireless_remote)
+        tick = int(msg.tick)
+        if self.tick is not None and not 0 < (tick - self.tick) % (1 << 32) < (1 << 31):
+            return
+        self.tick = tick
+        if len(data) != 40 or data[:2] != b"\x55\x51":
+            self.sample = None
+            return
+        self.sample = (time.monotonic(), int.from_bytes(data[2:4], "little"))
+
+    def keys(self):
+        sample = self.sample
+        if sample and 0 <= time.monotonic() - sample[0] < BUTTON_TTL:
+            return sample[1]
+        return None
+
+
 def motion_client():
     from unitree_sdk2py.go2.sport.sport_client import SportClient
 
@@ -30,6 +55,33 @@ def motion_client():
     client.SetTimeout(0.15)
     client.Init()
     return client
+
+
+def mode_client(timeout):
+    from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
+
+    client = MotionSwitcherClient()
+    client.SetTimeout(timeout)
+    client.Init()
+    return client
+
+
+def confirm_mcf(client, clock=time.monotonic):
+    """Timestamp the request, not the reply. Never select or release a controller."""
+    start = clock()
+    try:
+        code, info = client.CheckMode()
+    except Exception:
+        return -math.inf
+    if (
+        code == 0
+        and isinstance(info, dict)
+        and info.get("form") == "0"
+        and info.get("name") == "mcf"
+        and 0 <= clock() - start < LINK_TTL
+    ):
+        return start
+    return -math.inf
 
 
 def ros_environment():
@@ -57,11 +109,15 @@ class Native:
             raise ValueError("local commissioning required")
         limits = Safety(**config["safety"]) if drive else None
         ChannelFactoryInitialize(0, interface)
+        monitor = mode_client(0.15) if limits and limits.controller == "mcf" else None
         self.video = VideoClient()
         self.video.SetTimeout(0.8)
         self.video.Init()
         self.ctrl = LocalControl(limits, motion_client() if drive else None)
+        self.preview = None if drive else RemotePreview()
         self.cloud_process = None
+        self.monitor_stop = threading.Event()
+        self.monitor_thread = None
         self.closing = False
         self.subs = []
         self.last_stamp = -1
@@ -86,6 +142,12 @@ class Native:
             sub = ChannelSubscriber(name, kind)
             sub.Init(callback)
             self.subs.append(sub)
+        if self.preview is not None:
+            from unitree_sdk2py.idl.unitree_go.msg.dds_ import LowState_
+
+            sub = ChannelSubscriber("rt/lf/lowstate", LowState_)
+            sub.Init(self.preview.observe)
+            self.subs.append(sub)
         if topic:
             args = [ros_python, "-m", "adapters.go2.lidar", topic]
             if calibration:
@@ -94,6 +156,17 @@ class Native:
                 args, stdout=subprocess.PIPE, text=True, env=ros_environment()
             )
             threading.Thread(target=self._read_ranges, daemon=True).start()
+        if monitor is not None:
+            self.monitor_thread = threading.Thread(target=self._watch_mcf, args=(monitor,), daemon=True)
+            self.monitor_thread.start()
+
+    def _watch_mcf(self, client):
+        # Keep SDK calls off the control timer. Any query failure invalidates
+        # the confirmation, and a stalled query expires inside LocalControl.
+        while not self.monitor_stop.is_set():
+            self.ctrl.mcf_checked_at = confirm_mcf(client)
+            if self.monitor_stop.wait(0.20):
+                return
 
     def _read_ranges(self):
         for line in self.cloud_process.stdout:
@@ -125,7 +198,10 @@ class Native:
 
     def close(self):
         self.closing = True
+        self.monitor_stop.set()
         self.ctrl.stop()
+        if self.monitor_thread:
+            self.monitor_thread.join(timeout=1)
         if self.cloud_process:
             self.cloud_process.terminate()
             try:

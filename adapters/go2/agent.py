@@ -13,9 +13,11 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
-from adapters.go2.sensors import Native, Replay
+from adapters.go2.control import MCF_FREEWALK, SCAN_TTL, STATE_TTL
+from adapters.go2.sensors import Native, Replay, confirm_mcf, mode_client
 
 
 def interface_for_robot():
@@ -84,6 +86,10 @@ def stream(source, link, hello, *, limit=None):
             jpeg = source.image()
             seq += 1
             frame = packet(ctrl, seq, captured, pose, jpeg, rtt)
+            if hello["mode"] == "shadow" and frame["telemetry"]["keys"] is None:
+                preview = getattr(source, "preview", None)
+                if preview is not None:
+                    frame["telemetry"]["keys"] = preview.keys()
             t = time.monotonic()
             link.send(json.dumps(frame, separators=(",", ":"), allow_nan=False))
             answer = json.loads(link.recv(timeout=2))
@@ -103,8 +109,87 @@ def stream(source, link, hello, *, limit=None):
         timer.join(timeout=1)
 
 
+def cloud_age_bounds(scan, start, end, replies):
+    """Conditional estimate only: the lidar and the RPC writer must share a clock."""
+    if not scan or not 0 < end - start < SCAN_TTL * 1e9:
+        return None
+    received = scan.get("received_ns", 0)
+    stamp = scan.get("stamp_ns", 0)
+    if stamp <= 0 or not 0 <= received - end < SCAN_TTL * 1e9:
+        return None
+    # This SDK uses monotonic_ns() as its request ID. Reject ambiguous matches.
+    matches = [(request, remote) for request, remote in replies if start <= request <= end]
+    if len(matches) != 1:
+        return None
+    request, remote = matches[0]
+    if remote <= 0:
+        return None
+    low = received - end + remote - stamp
+    high = received - request + remote - stamp
+    return low / 1e6, high / 1e6
+
+
+def report_cloud_clock(client, ctrl):
+    """Compare timestamps without writing either device clock or changing scan validity."""
+    from unitree_sdk2py.comm.motion_switcher.motion_switcher_api import MOTION_SWITCHER_API_ID_CHECK_MODE
+    from unitree_sdk2py.core.channel import ChannelSubscriber
+    from unitree_sdk2py.idl.unitree_api.msg.dds_ import Response_
+
+    replies = deque(maxlen=32)
+
+    def observe(msg):
+        identity = msg.header.identity
+        if identity.api_id == MOTION_SWITCHER_API_ID_CHECK_MODE and msg.header.status.code == 0:
+            replies.append((identity.id, msg.sample_info.source_timestamp))
+
+    sub = ChannelSubscriber("rt/api/motion_switcher/response", Response_)
+    sub.Init(observe)
+    ages = []
+    try:
+        time.sleep(0.3)
+        for _ in range(5):
+            start = time.monotonic_ns()
+            code, _ = client.CheckMode()
+            end = time.monotonic_ns()
+            if code != 0:
+                break
+            time.sleep(0.2)
+            bounds = cloud_age_bounds(ctrl.scan, start, end, list(replies))
+            if bounds is not None:
+                ages.append(bounds)
+    finally:
+        sub.Close()
+    if ages:
+        print(
+            "LiDAR age estimate assuming a shared robot clock: %.1f .. %.1f ms (%d probes). "
+            "Diagnostic only, no time correction applied."
+            % (min(a for a, b in ages), max(b for a, b in ages), len(ages))
+        )
+    else:
+        print("LiDAR clock comparison unavailable: no matching query and cloud.")
+
+
+def report_controller(modes, ctrl):
+    """Query which firmware controller owns the state fields, without switching it."""
+    try:
+        client = mode_client(0.25)
+        code, info = client.CheckMode()
+        name = info.get("name") if code == 0 and isinstance(info, dict) else None
+        print("Motion controller:", name or "unknown", "query status:", code)
+        if name == "mcf":
+            matched = modes == {(0, MCF_FREEWALK)} and confirm_mcf(client) >= 0
+            print("MCF FreeWalk field match:", matched, "(does not enable motion)")
+            if ctrl.scan:
+                report_cloud_clock(client, ctrl)
+    except Exception as exc:
+        print("Motion controller query unavailable:", type(exc).__name__)
+
+
 def check(source):
     counts = dict(camera=0, state=0, cloud=0, controller=0)
+    raw_times = []
+    modes = set()
+    lowstate = 0
     for _ in range(8):
         try:
             print("JPEG bytes:", len(source.image()))
@@ -112,14 +197,31 @@ def check(source):
         except (ValueError, RuntimeError) as err:
             print(err)
         t = source.ctrl.telemetry()
-        counts["state"] += int(t["state_age"] is not None and t["state_age"] < 0.25)
+        if source.preview is not None and source.preview.keys() is not None:
+            lowstate += 1
+        state, scan = source.ctrl.state, source.ctrl.scan
+        if state and t["state_age"] is not None and t["state_age"] < STATE_TTL:
+            modes.add((state["mode"], state["error"]))
+        if scan and scan.get("source_age_s") is not None:
+            raw_times.append(scan["source_age_s"])
+        counts["state"] += int(t["state_age"] is not None and t["state_age"] < STATE_TTL)
         counts["cloud"] += int(
-            t["scan_age"] is not None and t["scan_age"] < 0.35 and any(p is not None for p in t["ranges"])
+            t["scan_age"] is not None and t["scan_age"] < SCAN_TTL and any(p is not None for p in t["ranges"])
         )
         counts["controller"] += int(t["keys"] is not None)
         print(json.dumps(t, allow_nan=False), flush=True)
         time.sleep(1)
     print("Fresh samples out of 8:", counts)
+    report_controller(modes, source.ctrl)
+    print("SportModeState (mode, error_code):", sorted(modes))
+    print("LowState remote samples (preview only):", lowstate)
+    if raw_times:
+        valid = sum(0 <= age < SCAN_TTL for age in raw_times)
+        print(
+            "LiDAR source age at receipt: %.3f .. %.3f s, within limit: %d/%d"
+            % (min(raw_times), max(raw_times), valid, len(raw_times))
+        )
+    print("Sensor check only. This does not authorize motion.")
     if min(counts[k] for k in ("camera", "state", "cloud")) < 4:
         raise SystemExit("Incomplete sensors. Check DDS_NIC, camera and ROS PointCloud2 topic.")
 

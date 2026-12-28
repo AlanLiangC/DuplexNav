@@ -130,6 +130,9 @@ nano ~/.config/duplexnav-go2/orin.env
 
 **验收读数**
 
+- `check` 通过仅说明能采到传感器数据。另看 `Motion controller`、`SportModeState` 和 `LiDAR source age at receipt`。MCF 固件的状态字段可能与通用 ROS 2 示例不同，不能单凭非零 `error_code` 诊断硬件故障。字段匹配也不能证明整机无故障。点云接收时龄与源时间戳是两个读数，源时龄必须在 0 到 350 毫秒以内，且时间戳递增。
+- 在 MCF 机身上，`check` 还尝试匹配只读模式查询的请求和回包。若回包与点云使用同一机身时钟，`LiDAR age estimate` 给出本次采样估计的时龄范围。此项只辅助排查两块板的时钟差，不修改时钟、点云时间戳或运动准入判断。
+- 当 `rt/wirelesscontroller` 没有新数据时，只读页面可显示 `rt/lf/lowstate` 的 `wireless_remote` 按键值。该路径只识别本机实测的 40 字节、包头 `55 51` 格式。参见[宇树 SDK2 遥控器示例](https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/example/wireless_controller/wireless_controller.py)。低层状态可能重复上一个无线包，按键值 0 仅表示包中没有按键。它不计入 `controller` 采样数，也不会使能运动。
 - `check` 在 Orin 本地抽样 8 次，打印 JPEG 大小、状态和雷达摘要，视频不落盘、不上传。相机、状态、非空点云各至少 4 次合格才返回成功。手柄另列，未接收手柄时只能做只读联调。未标定时 `calibrated=false`、`block=readonly` 属于预期。
 - `probe` 建立临时反向隧道，输出 8 次 HTTP 往返时间。它验证两段转发同时可用。真实带宽和推理负载以接入后的 JPEG 往返、帧率及过期回执为准。探测结束后临时端口释放。
 
@@ -183,18 +186,23 @@ source scripts/env.sh
 | `lidar.frame` | 实际点云的精确 frame_id。点云时间戳必须与 Orin 系统时间可比较且递增。 |
 | `lidar.xyz_m`、`lidar.rpy_rad` | 将传感器点转到以机身中心地面投影为原点的前左上坐标。以米和弧度填写，变换为 `Rz(yaw) Ry(pitch) Rx(roll) p + xyz`。 |
 | `lidar.height_band_m` | 保留的最低与最高离地高度，实测覆盖可能碰撞的身体与腿部范围。 |
+| `safety.controller` | 省略时使用 `standard`，要求原始模式匹配、错误码为零。可选的 `mcf` 仅支持已核实的 Go2 FreeWalk 字段映射，其他固件与模式保持锁定。 |
 | `safety.mode`、`safety.deadman_mask` | 经确认允许受控运动的高层状态值、专用单按键掩码。通过只读遥测观察。要求按键值完全一致，四轴绝对值均小于 0.09。 |
 | `clearance_m`、`speed_m_s`、`yaw_rad_s` | 均在 `safety` 内。任意扇区距原点小于等于净距即阻断。程序的净距下限 0.65 m、速度上限 0.15 m/s、角速度上限 0.35 rad/s 只是配置边界。根据实际尺寸、制动和误差选择更保守的数值。 |
 | `stopping_tested` | 经过真实独立停车验证的现场负责人才能将其设为 true。 |
+
+**MCF 兼容性**。[宇树 ROS 2 文档](https://github.com/unitreerobotics/unitree_ros2)按常规模式字段描述状态。[社区 MCF 资料](https://legion1581.github.io/unitree_webrtc_sdk/go2/sport/#current-motion-mode)将原始 `mode=0` 与 `error_code=100` 解释为 FreeWalk。该映射需要针对固件单独验证。MCF 配置只接受模式码 100，并由独立线程只读查询 `CheckMode()`。返回值必须为 Go2 的 `form="0"`、`name="mcf"`，从查询发起到使用结果须小于 400 ms。查询失败、超时或状态不匹配均阻断输出。不会自动切换机身控制器或沿用上一模式。
 
 **运动链路**。先结束并断开只读会话。现场负责人在 Mac 终端 B 主动执行 `bash deploy/go2/mac.sh drive`，在连接到 Orin 的交互终端完成二次确认，再使用新的配对码。网页应显示「实机控制」。保持现场监督和手柄使能，确认网页中的每次启动、恢复与目标变更。没有自动站起、自动解锁或断线重启逻辑。
 
 Orin 本地用约 25 Hz 的独立计时线程核对建议来源帧和当前里程计，取前视点并限制前进和转向，禁止横移与后退。首次使能先请求停止。任一保护条件失效时，活动控制器撤销输出并尝试停止，故障锁定后要排查原因、重启采集器并重新配对。停止不能依赖浏览器。SDK2 的 [SportClient.Move](https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/unitree_sdk2py/go2/sport/sport_client.py) 使用无回包请求，界面「已发速度请求」只说明调用返回成功。请现场核对实际速度和停车。
 
+对先原地转向再行走的混合轨迹，跟踪器先检查起始点的朝向和首段位移是否一致。识别出原地转向时，本条建议只允许转向，平移需等待新画面和新建议。模型可能提前转弯，现场需核对预测动作和文字要求的顺序。
+
 | 机载保护 | 实现边界 |
 |---|---|
 | 连接与相机 | 应答和相机采集距今均小于 400 ms，源建议帧小于 850 ms。采图时刻取自拉取前，无法识别相机固件重复返回的旧图。 |
-| 运动状态与姿态 | 状态到达小于 250 ms，模式一致、无错误码。相对源位姿位移至多 0.20 m、偏航变化至多 0.40 rad。 |
+| 运动状态与姿态 | 状态到达小于 250 ms，状态字段符合选定控制器的约束。相对源位姿位移至多 0.20 m、偏航变化至多 0.40 rad。 |
 | 雷达 | 已标定、同一坐标系、点云时龄小于 350 ms，全部 36 个扇区有有效回波且超过净距。 |
 | 手柄与输出 | 使能手柄样本小于 200 ms，速度授权窗口 140 ms。时间窗是程序拒绝过期请求的阈值，无法承诺实际停车距离或最大停车时间。 |
 

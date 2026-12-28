@@ -8,7 +8,7 @@ import time
 
 import numpy as np
 
-from adapters.go2.control import SECTORS
+from adapters.go2.control import SCAN_TTL, SECTORS
 
 
 def rotation(rpy):
@@ -89,12 +89,14 @@ def main():
 
     def observe(msg):
         nonlocal last
-        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-        now = time.monotonic()
+        stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
+        stamp = stamp_ns * 1e-9
+        received_ns = time.monotonic_ns()
+        now = received_ns * 1e-9
         frame = msg.header.frame_id
         aligned = bool(config and frame == config["frame"])
         age = time.time() - stamp
-        valid = aligned and stamp > last and 0 <= age < 0.35
+        valid = aligned and stamp > last and 0 <= age < SCAN_TTL
         last = max(stamp, last)
         try:
             ranges = cloud(msg, config if aligned else None)
@@ -103,7 +105,15 @@ def main():
             valid, ranges = False, []
         print(
             json.dumps(
-                dict(t=now - age if valid else now, frame=frame, valid=valid, ranges=ranges),
+                dict(
+                    t=now - age if valid else now,
+                    frame=frame,
+                    valid=valid,
+                    ranges=ranges,
+                    source_age_s=age,
+                    stamp_ns=stamp_ns,
+                    received_ns=received_ns,
+                ),
                 allow_nan=False,
             ),
             flush=True,

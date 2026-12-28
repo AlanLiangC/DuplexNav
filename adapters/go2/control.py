@@ -20,6 +20,9 @@ STATE_TTL = 0.25
 SCAN_TTL = 0.35
 BUTTON_TTL = 0.20
 SECTORS = 36
+MCF_FREEWALK = 100
+TURN_RADIUS_M = 0.05
+ALIGN_RAD = 0.42
 
 
 @dataclass(frozen=True)
@@ -29,11 +32,16 @@ class Safety:
     clearance_m: float
     speed_m_s: float
     yaw_rad_s: float
+    controller: str = "standard"
 
     def __post_init__(self):
         if not (
             type(self.mode) is int
             and 0 < self.mode <= 255
+            and (
+                self.controller == "standard"
+                or (self.controller == "mcf" and self.mode == MCF_FREEWALK)
+            )
             and type(self.deadman_mask) is int
             and 0 < self.deadman_mask <= 65535
             and bin(self.deadman_mask).count("1") == 1
@@ -43,9 +51,46 @@ class Safety:
         ):
             raise ValueError("invalid local safety settings")
 
+    def accepts_state(self, state, mcf_checked_at, now):
+        if not all(map(math.isfinite, state["pose"] + state["speed"])):
+            return False
+        if self.controller == "standard":
+            return state["error"] == 0 and state["mode"] == self.mode
+        # Only a locally commissioned MCF profile can interpret this field as a
+        # mode. Never infer the controller from a nonzero error_code alone.
+        return (
+            0 <= now - mcf_checked_at < LINK_TTL
+            and state["mode"] == 0
+            and state["error"] == self.mode
+        )
+
 
 def wrap(a):
     return math.atan2(math.sin(a), math.cos(a))
+
+
+def initial_turn(points):
+    """Recognize a stationary yaw sequence before the first forward leg."""
+    first = next((i for i, p in enumerate(points) if math.hypot(*p[:2]) >= TURN_RADIUS_M), len(points))
+    if first < 2 or first == len(points):
+        return None
+    x0, y0, yaw = points[first - 1]
+    if abs(yaw) <= ALIGN_RAD:
+        return None
+    # A mixed plan may authorize only its initial rotation. Never infer a
+    # U-turn from a waypoint behind the camera or follow an inconsistent leg.
+    if abs(yaw) > math.pi / 2:
+        return 0.0
+    previous = 0.0
+    for _, _, heading in points[:first]:
+        if (heading - previous) * yaw < 0:
+            return 0.0
+        previous = heading
+    x, y, heading = points[first]
+    bearing = math.atan2(y - y0, x - x0)
+    if abs(wrap(heading - yaw)) > ALIGN_RAD or abs(wrap(bearing - yaw)) > ALIGN_RAD:
+        return 0.0
+    return yaw
 
 
 def follow(points, origin, pose, limits):
@@ -66,16 +111,21 @@ def follow(points, origin, pose, limits):
     da = wrap(pose[2] - a)
     if math.hypot(dx, dy) > 0.20 or abs(da) > 0.40:
         raise ValueError("pose discontinuity")
+    yaw = initial_turn(points)
+    if yaw is not None:
+        if not yaw or math.hypot(dx, dy) >= TURN_RADIUS_M:
+            return Velocity()
+        return Velocity(0.0, max(-limits.yaw_rad_s, min(limits.yaw_rad_s, 1.3 * (yaw - da))))
     x, y, heading = next((p for p in points if math.hypot(*p[:2]) >= 0.18), points[-1])
     x -= dx * math.cos(a) + dy * math.sin(a)
     y -= -dx * math.sin(a) + dy * math.cos(a)
     distance = math.hypot(x, y)
-    turn = max(math.hypot(*p[:2]) for p in points) < 0.05
+    turn = max(math.hypot(*p[:2]) for p in points) < TURN_RADIUS_M
     angle = wrap((heading if turn else math.atan2(y, x)) - da)
     # Do not drive backwards, strafe, or treat a reverse trajectory as a U-turn.
     if not turn and (distance < 0.045 or abs(angle) > math.pi / 2):
         return Velocity()
-    speed = 0.0 if turn or abs(angle) > 0.42 else min(limits.speed_m_s, distance * 0.7)
+    speed = 0.0 if turn or abs(angle) > ALIGN_RAD else min(limits.speed_m_s, distance * 0.7)
     return Velocity(speed, max(-limits.yaw_rad_s, min(limits.yaw_rad_s, 1.3 * angle)))
 
 
@@ -91,6 +141,7 @@ class LocalControl:
         self.frames = deque(maxlen=24)
         self.revision = self.ack = 0
         self.last_rx = self.last_camera = -math.inf
+        self.mcf_checked_at = -math.inf
         self.state = self.scan = self.remote = None
         self.active = self.armed = False
         self.trip = ""
@@ -121,11 +172,7 @@ class LocalControl:
         s = self.state
         if not s or not 0 <= now - s["t"] < STATE_TTL:
             return "state"
-        if (
-            s["error"]
-            or s["mode"] != self.settings.mode
-            or not all(map(math.isfinite, s["pose"] + s["speed"]))
-        ):
+        if not self.settings.accepts_state(s, self.mcf_checked_at, now):
             return "posture"
         if not self.scan or not 0 <= now - self.scan["t"] < SCAN_TTL or not self.scan["valid"]:
             return "scan"

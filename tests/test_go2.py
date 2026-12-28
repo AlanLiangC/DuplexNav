@@ -4,6 +4,7 @@ import ast
 import asyncio
 import base64
 import io
+import json
 import math
 import os
 import shlex
@@ -26,7 +27,7 @@ from adapters.go2 import agent
 from adapters.go2.control import LocalControl, Safety, Velocity, follow
 from adapters.go2.lidar import cloud, validate
 from adapters.go2.policy import FieldPolicy
-from adapters.go2.sensors import ros_environment
+from adapters.go2.sensors import RemotePreview, confirm_mcf, ros_environment
 from evaluation import runner
 from gateway.app import create_app
 from gateway.go2 import PROTOCOL, Action, Hello, Hub, Sample
@@ -51,6 +52,51 @@ class Clock:
 
     def __call__(self):
         return self.now
+
+
+def test_lowstate_remote_preview_freshness(monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr("adapters.go2.sensors.time", SimpleNamespace(monotonic=clock))
+    preview = RemotePreview()
+    payload = b"\x55\x51\x02\x01" + bytes(36)
+    sample = SimpleNamespace(tick=15, wireless_remote=payload)
+    preview.observe(sample)
+    assert preview.keys() == 258
+    clock.now += 0.3
+    preview.observe(sample)
+    assert preview.keys() is None
+    preview.observe(SimpleNamespace(tick=16, wireless_remote=payload[:2] + bytes(38)))
+    assert preview.keys() == 0
+    preview.observe(SimpleNamespace(tick=17, wireless_remote=bytes(40)))
+    assert preview.keys() is None
+
+
+def test_lidar_diagnostic_clock_independent_of_wall_time():
+    start = 1_000_000_000
+    end = start + 15_000_000
+    remote = 1_790_000_000_000_000_000
+    scan = dict(received_ns=end + 100_000_000, stamp_ns=remote + 30_000_000, valid=False, source_age_s=180)
+    reply = (start + 1_000_000, remote)
+    assert agent.cloud_age_bounds(scan, start, end, [reply]) == (70, 84)
+    assert agent.cloud_age_bounds(scan, start, end, [(start - 1, remote)]) is None
+    assert agent.cloud_age_bounds(scan, start, end, [reply, reply]) is None
+    assert agent.cloud_age_bounds(scan, start, end, []) is None
+    for received in (end - 1, end + 360_000_000):
+        assert agent.cloud_age_bounds(dict(scan, received_ns=received), start, end, [reply]) is None
+    assert not scan["valid"] and scan["source_age_s"] == 180
+
+
+@pytest.mark.parametrize("mode, expected", [("shadow", 258), ("live", None), ("replay", None)])
+def test_lowstate_keys_only_in_shadow_packet(mode, expected):
+    ctrl = LocalControl()
+    source = SimpleNamespace(ctrl=ctrl, image=lambda: b"jpg", preview=SimpleNamespace(keys=lambda: 258))
+    hello = dict(HELLO, mode=mode)
+    replies = iter([dict(hello, id="test"), dict(revision=0, seq=1, run=False)])
+    sent = []
+    link = SimpleNamespace(send=sent.append, recv=lambda timeout: json.dumps(next(replies)))
+    agent.stream(source, link, hello, limit=1)
+    assert json.loads(sent[1])["telemetry"]["keys"] == expected
+    assert ctrl.remote is None and ctrl.telemetry()["keys"] is None
 
 
 class FakeMotor:
@@ -105,6 +151,86 @@ def test_shadow_has_no_publisher_and_rejects_expired_frames():
     assert c.telemetry()["block"] == "readonly"
     with pytest.raises(ValueError):
         LocalControl(None, FakeMotor())
+
+
+def test_mcf_must_be_explicit_and_fresh():
+    clock = Clock()
+    for controller, mode in [("mcf", 0), ("mcf", 3), ("mcf", 1005), ("unknown", 100)]:
+        with pytest.raises(ValueError):
+            Safety(mode, 8, 0.8, 0.1, 0.2, controller=controller)
+    standard = LocalControl(LIMITS, FakeMotor(), clock=clock)
+    fresh(standard)
+    standard.state.update(mode=0, error=100)
+    standard.mcf_checked_at = clock()
+    assert standard.block() == "posture"
+    c = LocalControl(Safety(100, 8, 0.8, 0.1, 0.2, controller="mcf"), FakeMotor(), clock=clock)
+    fresh(c)
+    c.state.update(mode=0, error=100)
+    c.remember(1, clock(), POSE)
+    assert c.block() == "posture"
+    for result in [(1, None), (0, {}), (0, {"name": "mcf", "form": "1"}), (0, {"name": "other"})]:
+        c.mcf_checked_at = confirm_mcf(SimpleNamespace(CheckMode=lambda value=result: value), clock)
+        assert c.block() == "posture"
+
+    def delayed():
+        clock.now += 0.5
+        return 0, {"form": "0", "name": "mcf"}
+
+    assert confirm_mcf(SimpleNamespace(CheckMode=delayed), clock) == -math.inf
+
+    def unavailable():
+        raise TimeoutError()
+
+    assert confirm_mcf(SimpleNamespace(CheckMode=unavailable), clock) == -math.inf
+    assert c.motor.sent == []
+
+
+@pytest.mark.parametrize(
+    "loss, reason",
+    [
+        ("controller", "posture"),
+        ("invalid_mode", "posture"),
+        ("changed_code", "posture"),
+        ("expired_query", "posture"),
+        ("clock", "scan"),
+        ("blind_sector", "coverage"),
+        ("obstacle", "obstacle"),
+        ("remote", "button"),
+    ],
+)
+def test_mcf_command_and_fail_closed(loss, reason):
+    clock = Clock()
+    c = LocalControl(Safety(100, 8, 0.8, 0.1, 0.2, controller="mcf"), FakeMotor(), clock=clock)
+    fresh(c)
+    c.state.update(mode=0, error=100)
+    c.mcf_checked_at = confirm_mcf(
+        SimpleNamespace(CheckMode=lambda: (0, {"name": "mcf", "form": "0"})), clock
+    )
+    c.remember(1, clock(), POSE)
+    c.receive(proposal(), 1)
+    c.tick()
+    clock.now += 0.04
+    c.tick()
+    assert c.motor.sent == ["stop", (0.1, 0, 0)]
+    if loss == "controller":
+        c.mcf_checked_at = -math.inf
+    elif loss == "invalid_mode":
+        c.state["mode"] = 3
+    elif loss == "changed_code":
+        c.state["error"] = 1005
+    elif loss == "expired_query":
+        c.mcf_checked_at -= 0.5
+    elif loss == "clock":
+        c.scan.update(valid=False, source_age_s=180)
+    elif loss == "blind_sector":
+        c.scan["ranges"][0] = None
+    elif loss == "obstacle":
+        c.scan["ranges"][1] = 0.3
+    elif loss == "remote":
+        c.remote = None
+    clock.now += 0.04
+    c.tick()
+    assert c.trip == reason and not c.armed and c.motor.sent[-1] == "stop"
 
 
 @pytest.mark.parametrize(
@@ -181,6 +307,53 @@ def test_follow_compensates_and_refuses_reverse():
     for mask in [0, 3, False, 65536]:
         with pytest.raises(ValueError):
             Safety(3, mask, 1, 0.1, 0.2)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_turn_then_walk_tracks_only_the_stationary_prefix(sign):
+    # A Go2 camera prediction and its mirror. The 18 cm look-ahead is behind
+    # the source x-axis, but the first five samples explicitly rotate in place.
+    path = [
+        [0.001, 0.004, 0.316],
+        [0.003, 0.004, 0.631],
+        [0.004, 0.006, 0.944],
+        [0.005, 0.008, 1.250],
+        [0.008, 0.012, 1.544],
+        [-0.007, 0.160, 1.673],
+        [-0.021, 0.310, 1.658],
+        [-0.034, 0.459, 1.649],
+        [-0.045, 0.608, 1.647],
+        [-0.057, 0.758, 1.648],
+    ]
+    points = [[x, sign * y, sign * a] for x, y, a in path]
+    assert follow(points, POSE, POSE, LIMITS) == Velocity(0, sign * LIMITS.yaw_rad_s)
+    assert follow(points, POSE, [0.06, 0, 0], LIMITS) == Velocity()
+    assert follow(points[5:], POSE, POSE, LIMITS) == Velocity()
+    c = LocalControl(LIMITS, FakeMotor(), clock=Clock())
+    fresh(c)
+    c.remember(1, c.clock(), POSE)
+    c.receive(proposal(points=points), 1)
+    c.tick()
+    c.clock.now += 0.04
+    c.tick()
+    assert c.motor.sent == ["stop", (0, 0, sign * LIMITS.yaw_rad_s)]
+    c.scan["ranges"][18] = None
+    c.tick()
+    assert c.trip == "coverage" and c.motor.sent[-1] == "stop"
+
+
+@pytest.mark.parametrize(
+    "headings, leg",
+    [
+        ([0.3, 0.6], [-0.3, -0.2, 0.6]),
+        ([-0.3, 0.6], [0.3, 0.2, 0.6]),
+        ([0.3, 0.6], [0.3, 0.2, -0.6]),
+        ([0.3, 1.8], [-0.1, 0.3, 1.8]),
+    ],
+)
+def test_mixed_turn_rejects_reverse_and_inconsistent_poses(headings, leg):
+    points = [[0, 0, a] for a in headings] + [leg]
+    assert follow(points, POSE, POSE, LIMITS) == Velocity()
 
 
 def test_cloud_crop_strides_endian_and_sectors():
