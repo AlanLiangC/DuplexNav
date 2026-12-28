@@ -38,6 +38,19 @@ def test_invalid_reference_revokes_lease(value):
     assert not gate.tick() and out == [Velocity(), Velocity()]
 
 
+def test_gate_allows_full_yaw_only_when_stationary():
+    now = 0.0
+    out = []
+    gate = VelocityGate(out.append, Limits(0.30, 0.50, 0.14, moving_yaw_rad_s=0.30), clock=lambda: now)
+    token = gate.arm()
+    for command in (Velocity(0, -0.50), Velocity(0.25, 0.30)):
+        now += 0.04
+        assert gate.offer(token, command, now) and gate.tick() and out[-1] == command
+    now += 0.04
+    assert not gate.offer(token, Velocity(0.25, -0.31), now)
+    assert out[-1] == Velocity() and not gate.tick()
+
+
 def test_ros_sink_is_explicit_and_not_an_sdk_action_bridge():
     out = []
 

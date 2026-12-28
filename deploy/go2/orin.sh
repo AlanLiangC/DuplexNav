@@ -110,7 +110,25 @@ wheel=websockets-13.1-py3-none-any.whl
 echo "a9a396a6ad26130cdae92ae10c36af09d9bfe6cafe69670fd3b6da9b07b4044f  $wheel" | sha256sum -c -
 export PYTHONPATH="$PWD/$wheel${PYTHONPATH:+:$PYTHONPATH}"
 if [[ $action == install || $action == sdk ]]; then
-  "$SDK_PYTHON" -c 'from websockets.sync.client import connect; import adapters.go2.agent'
+  "$SDK_PYTHON" - "$conf/safety.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+from websockets.sync.client import connect
+from adapters.go2 import agent
+from adapters.go2.control import Safety
+
+path = Path(sys.argv[1])
+try:
+    settings = Safety.from_config(json.loads(path.read_text()) if path.is_file() else None)
+except (AttributeError, OSError, TypeError, ValueError):
+    print(f"无法读取运动限速，请检查 {path}", file=sys.stderr)
+else:
+    if path.is_file():
+        print(f"已保留 {path}，其中的限速优先于默认值")
+    print(f"Go2 限速 · 前进 {settings.speed_m_s:.2f} m/s · 慢行 {settings.slow_speed_m_s:.2f} m/s"
+          f" · 行进转向 {settings.moving_yaw_rad_s:.2f} rad/s · 原地转向 {settings.yaw_rad_s:.2f} rad/s")
+PY
   printf '%s\n' "${2:-unknown}" > "$revision_file"
   echo "Orin · DuplexNav ${2:-unknown} · Go2 collector ready"
   exit

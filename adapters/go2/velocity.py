@@ -12,7 +12,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Optional
 
 
 @dataclass(frozen=True)
@@ -26,10 +26,13 @@ class Limits:
     forward_m_s: float
     yaw_rad_s: float
     max_age_s: float
+    moving_yaw_rad_s: Optional[float] = None
 
     def __post_init__(self):
         if any(not math.isfinite(v) or v <= 0 for v in (self.forward_m_s, self.yaw_rad_s, self.max_age_s)):
             raise ValueError("positive finite limits must be chosen for a specific platform")
+        if self.moving_yaw_rad_s is not None and not 0 < self.moving_yaw_rad_s <= self.yaw_rad_s:
+            raise ValueError("moving yaw limit must be positive and within the yaw limit")
 
 
 class VelocityGate:
@@ -79,10 +82,13 @@ class VelocityGate:
             if not isinstance(velocity, Velocity):
                 self._stop()
                 raise TypeError("requires a velocity, not an SDK trajectory")
+            yaw_limit = self.limits.yaw_rad_s
+            if velocity.forward_m_s > 0 and self.limits.moving_yaw_rad_s is not None:
+                yaw_limit = self.limits.moving_yaw_rad_s
             if (
                 not all(math.isfinite(v) for v in (velocity.forward_m_s, velocity.yaw_rad_s, measured_at))
                 or not 0 <= velocity.forward_m_s <= self.limits.forward_m_s
-                or abs(velocity.yaw_rad_s) > self.limits.yaw_rad_s
+                or abs(velocity.yaw_rad_s) > yaw_limit
                 or measured_at > self._clock()
             ):
                 self._stop()

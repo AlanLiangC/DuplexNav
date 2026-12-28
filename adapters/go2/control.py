@@ -23,14 +23,21 @@ BUTTON_TTL = 0.20
 SECTORS = 36
 MCF_FREEWALK = 100
 STANDARD_MODES = (0, 1, 3)  # Default stand, balance stand, locomotion.
+MAX_FORWARD_M_S = 0.30
+SLOW_FORWARD_M_S = 0.25
+MAX_YAW_RAD_S = 0.50
+MOVING_YAW_RAD_S = 0.30
+LOOKAHEAD_M = 0.18
+APPROACH_M = 0.10
+STOP_M = 0.045
 TURN_RADIUS_M = 0.05
 ALIGN_RAD = 0.42
 
 
 @dataclass(frozen=True)
 class Safety:
-    speed_m_s: float = 0.08
-    yaw_rad_s: float = 0.18
+    speed_m_s: float = MAX_FORWARD_M_S
+    yaw_rad_s: float = MAX_YAW_RAD_S
     controller: str = "auto"
     mode: Optional[int] = None
 
@@ -45,6 +52,14 @@ class Safety:
     def supports_mcf(self):
         return self.controller != "standard" and self.mode in (None, MCF_FREEWALK)
 
+    @property
+    def slow_speed_m_s(self):
+        return min(self.speed_m_s, SLOW_FORWARD_M_S)
+
+    @property
+    def moving_yaw_rad_s(self):
+        return min(self.yaw_rad_s, MOVING_YAW_RAD_S)
+
     def __post_init__(self):
         if not (
             self.controller in ("auto", "standard", "mcf")
@@ -52,8 +67,8 @@ class Safety:
             and (self.controller != "mcf" or self.mode in (None, MCF_FREEWALK))
             and type(self.speed_m_s) in (int, float)
             and type(self.yaw_rad_s) in (int, float)
-            and 0 < self.speed_m_s <= 0.15
-            and 0 < self.yaw_rad_s <= 0.35
+            and 0 < self.speed_m_s <= MAX_FORWARD_M_S
+            and 0 < self.yaw_rad_s <= MAX_YAW_RAD_S
         ):
             raise ValueError("invalid local motion settings")
 
@@ -73,6 +88,10 @@ class Safety:
 
 def wrap(a):
     return math.atan2(math.sin(a), math.cos(a))
+
+
+def yaw_rate(angle, limit):
+    return max(-limit, min(limit, 1.3 * angle))
 
 
 def initial_turn(points):
@@ -100,7 +119,7 @@ def initial_turn(points):
 
 
 def follow(points, origin, pose, limits):
-    """One local look-ahead, re-expressed using measured displacement since exposure."""
+    """Track a moving look-ahead in the source frame using measured displacement."""
     if (
         not points
         or len(points) > 32
@@ -121,18 +140,34 @@ def follow(points, origin, pose, limits):
     if yaw is not None:
         if not yaw or math.hypot(dx, dy) >= TURN_RADIUS_M:
             return Velocity()
-        return Velocity(0.0, max(-limits.yaw_rad_s, min(limits.yaw_rad_s, 1.3 * (yaw - da))))
-    x, y, heading = next((p for p in points if math.hypot(*p[:2]) >= 0.18), points[-1])
-    x -= dx * math.cos(a) + dy * math.sin(a)
-    y -= -dx * math.sin(a) + dy * math.cos(a)
+        return Velocity(0.0, yaw_rate(yaw - da, limits.yaw_rad_s))
+    if all(math.hypot(*p[:2]) < TURN_RADIUS_M for p in points):
+        return Velocity(0.0, yaw_rate(wrap(points[-1][2] - da), limits.yaw_rad_s))
+
+    forward = dx * math.cos(a) + dy * math.sin(a)
+    left = -dx * math.sin(a) + dy * math.cos(a)
+    # Advance past intermediate points as the robot moves between predictions.
+    # If the whole remaining segment is short, approach its last point.
+    for x, y, _ in points:
+        if math.hypot(x, y) >= LOOKAHEAD_M and math.hypot(x - forward, y - left) >= LOOKAHEAD_M:
+            break
+    x -= forward
+    y -= left
     distance = math.hypot(x, y)
-    turn = max(math.hypot(*p[:2]) for p in points) < TURN_RADIUS_M
-    angle = wrap((heading if turn else math.atan2(y, x)) - da)
+    angle = wrap(math.atan2(y, x) - da)
     # Do not drive backwards, strafe, or treat a reverse trajectory as a U-turn.
-    if not turn and (distance < 0.045 or abs(angle) > math.pi / 2):
+    if distance <= STOP_M or abs(angle) > math.pi / 2:
         return Velocity()
-    speed = 0.0 if turn or abs(angle) > ALIGN_RAD else min(limits.speed_m_s, distance * 0.7)
-    return Velocity(speed, max(-limits.yaw_rad_s, min(limits.yaw_rad_s, 1.3 * angle)))
+    if abs(angle) > ALIGN_RAD:
+        return Velocity(0.0, yaw_rate(angle, limits.yaw_rad_s))
+
+    yaw = yaw_rate(angle, limits.moving_yaw_rad_s)
+    speed = limits.speed_m_s
+    if distance < LOOKAHEAD_M or abs(yaw) >= limits.moving_yaw_rad_s:
+        speed = limits.slow_speed_m_s
+    if distance < APPROACH_M:
+        speed *= distance / APPROACH_M
+    return Velocity(speed, yaw)
 
 
 class LocalControl:
@@ -157,9 +192,8 @@ class LocalControl:
         self.receipt = "idle"
         self.gate = None
         if motor is not None:
-            self.gate = VelocityGate(
-                self.publish, Limits(settings.speed_m_s, settings.yaw_rad_s, 0.14), clock=clock
-            )
+            limits = Limits(settings.speed_m_s, settings.yaw_rad_s, 0.14, settings.moving_yaw_rad_s)
+            self.gate = VelocityGate(self.publish, limits, clock=clock)
 
     def publish(self, velocity):
         if velocity == Velocity():

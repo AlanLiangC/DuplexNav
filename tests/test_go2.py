@@ -204,14 +204,14 @@ def test_live_without_config_lidar_or_handset(mode):
     c.tick()
     c.clock.now += 0.04
     c.tick()
-    assert c.motor.sent == ["stop", (0.08, 0.0, 0.0)]
+    assert c.motor.sent == ["stop", (0.30, 0.0, 0.0)]
     for keys in (8, 0, None):
         c.remote = (c.clock(), keys) if keys is not None else None
         c.scan = dict(t=c.clock(), valid=keys == 8, ranges=[0.05] + [None] * 35, frame="raw")
         c.clock.now += 0.04
         c.tick()
         assert c.telemetry()["keys"] == keys and not c.block()
-        assert c.motor.sent[-1] == (0.08, 0.0, 0.0) and c.armed
+        assert c.motor.sent[-1] == (0.30, 0.0, 0.0) and c.armed
     c.stop()
     assert c.motor.sent[-1] == "stop"
 
@@ -278,7 +278,7 @@ def test_drive_cli_uses_sdk_without_optional_inputs(tmp_path, monkeypatch, legac
     monkeypatch.setattr(agent, "stream", exercise)
     agent.main()
     assert not topics
-    assert motor.sent == ["stop", (0.06 if legacy else 0.08, 0.0, 0.0), "stop"]
+    assert motor.sent == ["stop", (0.06 if legacy else 0.30, 0.0, 0.0), "stop"]
 
 
 def test_check_needs_only_camera_and_state(monkeypatch):
@@ -341,7 +341,7 @@ def test_mcf_command_and_fail_closed(controller, loss):
     c.tick()
     clock.now += 0.04
     c.tick()
-    assert c.motor.sent == ["stop", (0.08, 0, 0)]
+    assert c.motor.sent == ["stop", (0.30, 0, 0)]
     if loss == "controller":
         c.mcf_checked_at = -math.inf
     elif loss == "invalid_mode":
@@ -413,17 +413,69 @@ def test_follow_compensates_and_refuses_reverse():
     assert follow([[-0.3, 0, 0]], POSE, POSE, LIMITS) == Velocity()
     assert follow([[0, 0, 0.7]], POSE, POSE, LIMITS) == Velocity(0, 0.2)
     assert follow(POINTS, POSE, [0.03, 0, 0.2], LIMITS).yaw_rad_s < 0
-    assert follow(POINTS, POSE, [0.18, 0, 0], LIMITS) == Velocity()
+    assert follow(POINTS[:2], POSE, [0.18, 0, 0], LIMITS) == Velocity()
     with pytest.raises(ValueError):
         follow(POINTS, POSE, [1, 0, 0], LIMITS)
 
 
-@pytest.mark.parametrize("value", [0, -1, True, math.nan, math.inf, 0.5])
+def test_speed_profile_and_rolling_lookahead():
+    defaults = Safety()
+    sample = Path(__file__).resolve().parents[1] / "deploy/go2/safety.example.json"
+    assert Safety.from_config(json.loads(sample.read_text())) == defaults
+    for x in (0.18, 0.20, 0.25, 0.30, 0.43):
+        assert follow([[x, 0, 0]], POSE, POSE, defaults) == Velocity(0.30, 0)
+    # A passed intermediate waypoint isn't the end of a one-metre plan.
+    for x in (0.03, 0.10, 0.18, 0.20):
+        assert follow(POINTS, POSE, [x, 0, 0], defaults) == Velocity(0.30, 0)
+    assert follow(POINTS[:2], POSE, [0.06, 0, 0], defaults) == Velocity(0.25, 0)
+    assert follow(POINTS[:2], POSE, [0.12, 0, 0], defaults).forward_m_s == pytest.approx(0.20)
+    assert follow(POINTS[:2], POSE, [0.16, 0, 0], defaults) == Velocity()
+    assert follow(POINTS, POSE, [0.18, 0, 0], LIMITS) == Velocity(0.1, 0)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_drive_and_shadow_share_distinct_moving_and_stationary_yaw_limits(sign):
+    for point, vx, rate in [
+        ([0.30, 0.10 * sign, 0.3 * sign], 0.25, 0.30 * sign),
+        ([0.20, 0.15 * sign, 0.6 * sign], 0, 0.50 * sign),
+        ([0, 0, 0.9 * sign], 0, 0.50 * sign),
+    ]:
+        plan = proposal(points=[point] * 10)
+        shadow = LocalControl(clock=Clock())
+        live = LocalControl(Safety(), FakeMotor(), clock=Clock())
+        for c in (shadow, live):
+            fresh(c)
+            c.remember(1, c.clock(), POSE)
+            c.receive(plan, 1)
+        line = agent.preview_line(shadow, plan["plan"], Safety())
+        assert f"vx={vx:.3f} m/s yaw={rate:+.3f} rad/s" in line
+        live.tick()
+        live.clock.now += 0.04
+        live.tick()
+        assert live.motor.sent == ["stop", (vx, 0.0, rate)]
+        assert live.telemetry()["output"] == [vx, rate]
+        live.stop()
+        assert live.motor.sent[-1] == "stop"
+
+
+def test_lower_local_limits_apply_to_all_manoeuvres():
+    limits = Safety.from_config({"safety": {"speed_m_s": 0.08, "yaw_rad_s": 0.18}})
+    assert follow(POINTS, POSE, POSE, limits) == Velocity(0.08, 0)
+    assert follow([[0.30, 0.10, 0]], POSE, POSE, limits) == Velocity(0.08, 0.18)
+    assert follow([[0, 0, -0.8]], POSE, POSE, limits) == Velocity(0, -0.18)
+
+
+@pytest.mark.parametrize("value", [0, -1, True, math.nan, math.inf, 0.501])
 def test_invalid_motion_limits(value):
     with pytest.raises(ValueError):
         Safety(speed_m_s=value)
     with pytest.raises(ValueError):
         Safety(yaw_rad_s=value)
+
+
+def test_forward_ceiling_is_independent_of_turn_ceiling():
+    with pytest.raises(ValueError):
+        Safety(speed_m_s=0.301)
 
 
 @pytest.mark.parametrize("sign", [-1, 1])
@@ -647,6 +699,8 @@ def test_orin_missing_sdk_and_repair(tmp_path, monkeypatch):
         target = base / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
+    for name in ("control.py", "velocity.py"):
+        shutil.copyfile(root / "adapters/go2" / name, base / "adapters/go2" / name)
     # Use a local checksum stub for this empty collector fixture.
     checksum = tmp_path / "sha256sum"
     checksum.write_text("#!/bin/sh\ncat >/dev/null\n")
@@ -655,10 +709,16 @@ def test_orin_missing_sdk_and_repair(tmp_path, monkeypatch):
     result = run("install", "abc123abc123")
     assert result.returncode == 0, result.stderr
     assert "SDK2 + OpenCV OK" in result.stdout
+    assert "前进 0.30 m/s · 慢行 0.25 m/s · 行进转向 0.30 rad/s · 原地转向 0.50 rad/s" in result.stdout
     assert "跳过可选雷达显示" in result.stderr
     assert not (config / "safety.json").exists()
     assert (base / "REVISION").read_text().strip() == "abc123abc123"
     assert (config / "orin.env").read_text() == settings
+    old = '{"safety":{"speed_m_s":0.08,"yaw_rad_s":0.18}}'
+    (config / "safety.json").write_text(old)
+    result = run("install", "abc123abc123")
+    assert result.returncode == 0 and "前进 0.08 m/s" in result.stdout and "已保留" in result.stdout
+    assert (config / "safety.json").read_text() == old
 
 
 def test_private_sdk_does_not_leak_into_foxy(monkeypatch):

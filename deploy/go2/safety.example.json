@@ -1,6 +1,6 @@
 {
   "safety": {
-    "speed_m_s": 0.08,
-    "yaw_rad_s": 0.18
+    "speed_m_s": 0.30,
+    "yaw_rad_s": 0.50
   }
 }

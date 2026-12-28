@@ -212,7 +212,17 @@ bash deploy/go2/mac.sh drive
 
 ### 速度与停止
 
-[SDK2 的 SportClient.Move](https://github.com/unitreerobotics/unitree_sdk2_python/blob/814556d15970dd2ecf1c9984e845ca02ab07e206/unitree_sdk2py/go2/sport/sport_client.py) 接收 `vx`、`vy`、`vyaw`。Orin 根据相机源帧和最新里程计跟踪模型轨迹，约 25 Hz 调用 `Move(vx, 0.0, vyaw)`。默认前进上限 0.08 m/s，横向速度固定为 0，转向上限 0.18 rad/s。先转后走的轨迹只执行起始转向，再根据新画面更新建议。程序不主动站起或切换控制器。
+[SDK2 的 SportClient.Move](https://github.com/unitreerobotics/unitree_sdk2_python/blob/814556d15970dd2ecf1c9984e845ca02ab07e206/unitree_sdk2py/go2/sport/sport_client.py) 接收 `vx`、`vy`、`vyaw`。Orin 根据相机源帧和最新里程计跟踪模型轨迹，约 25 Hz 调用 `Move(vx, 0.0, vyaw)`。终端和 Mac 网页入口共用以下默认值，横向速度固定为 0。
+
+| 动作 | 前进速度 | 转向角速度 |
+|---|---:|---:|
+| 直行或轻微调整方向 | 0.30 m/s | 按航向偏差计算，最高 ±0.30 rad/s |
+| 行进转向达到限速，或剩余前视距离不足 18 cm | 0.25 m/s，接近末端继续减速 | 最高 ±0.30 rad/s |
+| 原地转向 | 0 | 最高 ±0.50 rad/s |
+
+前进和转向参数参考宇树的 [Python SDK2 示例](https://github.com/unitreerobotics/unitree_sdk2_python/blob/814556d15970dd2ecf1c9984e845ca02ab07e206/example/go2/high_level/go2_sport_client.py)和 [ROS 2 示例](https://github.com/unitreerobotics/unitree_ros2/blob/master/example/src/src/go2/go2_sport_client.cpp)。这些数值是程序请求值，实际响应请看网页「实测速度」和现场位移。
+
+机器人接近中间点时，跟踪器沿当前预测轨迹向前选取约 18 cm 外的点。若只剩下较短的一段，跟踪末点。距末点不足 10 cm 时按距离减速，进入 4.5 cm 范围后停止前进。航向偏差超过约 24° 时优先原地对齐。先转后走的轨迹只执行起始转向，再根据新画面更新建议。程序不主动站起或切换控制器。
 
 首次发送速度前先请求停止。暂停、断链、状态异常或轨迹过期时撤销输出，活动控制器调用 `StopMove()`。如果出现 `Local interlock latched`，查看终端和网页事件，处理故障后重新配对。`Move` 使用无回包请求，「已发速度请求」只表示调用成功。请现场确认实际运动和停车。
 
@@ -224,7 +234,9 @@ bash deploy/go2/mac.sh drive
 
 ### 可选设置与旧版升级
 
-没有配置文件时使用上述默认值。如需调低速度，可参照[精简样例](../deploy/go2/safety.example.json)编辑 Orin 的 `~/.config/duplexnav-go2/safety.json`。程序继续读取已有的 `safety.speed_m_s`、`safety.yaw_rad_s`，以及显式指定的 `safety.controller` 和 `safety.mode`。如希望自动识别控制器，可省略后两项。
+在 Mac 更新项目后，先断开旧会话，再运行 `bash deploy/go2/mac.sh install`。查看输出中的「Go2 限速」，重新连接后生效。没有配置文件时直接使用上述默认值。
+
+安装会保留 Orin 的 `~/.config/duplexnav-go2/safety.json`。如果输出仍为 0.08 m/s 和 0.18 rad/s，编辑文件中的 `safety.speed_m_s` 和 `safety.yaw_rad_s`，分别改为 0.30 和 0.50，或只删除这两个键以跟随默认值。保留其他现场设置，重启采集器即可。参见[精简样例](../deploy/go2/safety.example.json)。这两个值必须为正，分别不超过 0.30 m/s 和 0.50 rad/s。较低的自定义限速也会约束慢行和行进转向。可选的 `safety.controller` 和 `safety.mode` 仍然生效。
 
 旧版文件中的 `stopping_tested`、`safety.deadman_mask`、`safety.clearance_m` 不再使用。已有完整雷达标定只影响网页坐标显示。缺失或未填完时按原始坐标显示，无需测量安装高度或填写高度范围。
 
