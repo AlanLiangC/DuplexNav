@@ -8,6 +8,14 @@
 
 上图展示 Home10 链路，端口为默认值。绿色箭头表示请求，蓝色表示响应，紫色虚线表示落盘。浏览器和 CLI 共用运行器。图中包含可选功能，[三组正式对照](results/home10.md)只覆盖各自冻结的策略版本。点目标与商户入口导航使用下方的 [ABotN-Bench 执行链路](#abotn-bench-执行链路)。
 
+## Go2 EDU 实机链路
+
+现场操作见[部署和验收](go2.md)。[Mac 脚本](../deploy/go2/mac.sh)通过两段 SSH 让浏览器和 Orin 共用一个回环网关。Orin 的[采集器](../adapters/go2/agent.py)从 [SDK2](../adapters/go2/sensors.py) 读取相机、运动状态和手柄，另起 Foxy 进程将[点云](../adapters/go2/lidar.py)归约为 36 个距离。每个应答携带任务版本、运行许可和可选的源帧轨迹，采集器在下一次请求中带回处理状态。
+
+[网关](../gateway/go2.py)管理单次配对、当前操作页和任务版本。[实机策略](../adapters/go2/policy.py)用相机帧和指令请求 LightNav，复用 Runtime、局内记忆、视觉提问和停止复核。异步推理与取流分离，前一个建议未确认时保留最新画面，避免积压预测。切换任务或暂停会使旧预测失效。存档和只读连接均无运动发布者。
+
+运动权限只能在 Orin 交互终端启用。[机载控制](../adapters/go2/control.py)从本地历史查验源帧和位姿，按当前位姿修正前视点，再检查手柄、近场回波、任务版本和时效。速度只在机载生成。手柄释放、覆盖缺失或超时会撤销活动授权并尝试停止。软件停止请求和真实制动效果须分开验证。
+
 ## 一条指令怎样变成动作
 
 1. **确定本局输入。** [React 工作台](../web/src/App.tsx)通过 `POST /v1/turns/preview` 预览指令，再用 `POST /v1/runs` 提交 [RunSpec](../contracts/messages.py)。[网关](../gateway/manager.py)管理控制租约，[运行器](../evaluation/runner.py)保存配置、代码快照和任务清单，按分片启动工作进程。CLI 直接进入运行器。

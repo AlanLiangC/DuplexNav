@@ -17,7 +17,7 @@ from pydantic import Field
 from brain.intents import classify, plan_stages
 from contracts.messages import Command, Intent, Mode, Profile, RunSpec, StrictModel
 from evaluation import runner
-from gateway import abotn, channel, store
+from gateway import abotn, channel, go2, store
 from gateway.access import COOKIE, TTL, Access, controller, instance_proof, same_origin, secret
 from gateway.manager import Manager
 from gateway.media import Media, Offer
@@ -36,6 +36,7 @@ def create_app(*, key=None, static_root: Path | None = None):
     access = Access(key or secret(runner.LOCAL / "console.key"))
     manager = Manager(runner.RUNS, gpus, Health(gpus))
     media = Media()
+    robot = go2.Hub(runner.RUNS)
 
     @asynccontextmanager
     async def lifespan(_):
@@ -46,6 +47,7 @@ def create_app(*, key=None, static_root: Path | None = None):
         finally:
             watchdog.cancel()
             await asyncio.gather(watchdog, return_exceptions=True)
+            robot.detach("网关已关闭")
             await manager.close()
             await media.shutdown()
 
@@ -53,6 +55,8 @@ def create_app(*, key=None, static_root: Path | None = None):
     app.state.manager = manager
     app.state.access = access
     app.include_router(abotn.routes(manager))
+    app.state.go2 = robot
+    app.include_router(go2.routes(robot, access))
 
     @app.middleware("http")
     async def auth(request: Request, call_next):

@@ -1,0 +1,271 @@
+"""Orin-only control. Distances are metres, headings are radians, +Y is left.
+
+The cloud never supplies velocities or a clock. The source pose and acquisition
+time are looked up in a short local history shared with the camera sender.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+
+from adapters.go2.velocity import Limits, Velocity, VelocityGate
+
+LINK_TTL = 0.40
+FRAME_TTL = 0.85
+STATE_TTL = 0.25
+SCAN_TTL = 0.35
+BUTTON_TTL = 0.20
+SECTORS = 36
+
+
+@dataclass(frozen=True)
+class Safety:
+    mode: int
+    deadman_mask: int
+    clearance_m: float
+    speed_m_s: float
+    yaw_rad_s: float
+
+    def __post_init__(self):
+        if not (
+            type(self.mode) is int
+            and 0 < self.mode <= 255
+            and type(self.deadman_mask) is int
+            and 0 < self.deadman_mask <= 65535
+            and bin(self.deadman_mask).count("1") == 1
+            and 0.65 <= self.clearance_m <= 3
+            and 0 < self.speed_m_s <= 0.15
+            and 0 < self.yaw_rad_s <= 0.35
+        ):
+            raise ValueError("invalid local safety settings")
+
+
+def wrap(a):
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def follow(points, origin, pose, limits):
+    """One local look-ahead, re-expressed using measured displacement since exposure."""
+    if (
+        not points
+        or len(points) > 32
+        or any(
+            len(p) != 3
+            or any(type(x) not in (float, int) or not math.isfinite(x) for x in p)
+            or math.hypot(*p[:2]) > 3
+            or abs(p[2]) > math.pi
+            for p in points
+        )
+    ):
+        raise ValueError("invalid trajectory")
+    dx, dy, a = pose[0] - origin[0], pose[1] - origin[1], origin[2]
+    da = wrap(pose[2] - a)
+    if math.hypot(dx, dy) > 0.20 or abs(da) > 0.40:
+        raise ValueError("pose discontinuity")
+    x, y, heading = next((p for p in points if math.hypot(*p[:2]) >= 0.18), points[-1])
+    x -= dx * math.cos(a) + dy * math.sin(a)
+    y -= -dx * math.sin(a) + dy * math.cos(a)
+    distance = math.hypot(x, y)
+    turn = max(math.hypot(*p[:2]) for p in points) < 0.05
+    angle = wrap((heading if turn else math.atan2(y, x)) - da)
+    # Do not drive backwards, strafe, or treat a reverse trajectory as a U-turn.
+    if not turn and (distance < 0.045 or abs(angle) > math.pi / 2):
+        return Velocity()
+    speed = 0.0 if turn or abs(angle) > 0.42 else min(limits.speed_m_s, distance * 0.7)
+    return Velocity(speed, max(-limits.yaw_rad_s, min(limits.yaw_rad_s, 1.3 * angle)))
+
+
+class LocalControl:
+    """Exactly one timer may publish. A trip is latched until this agent is restarted."""
+
+    def __init__(self, settings=None, motor=None, *, clock=time.monotonic):
+        if (settings is None) != (motor is None):
+            raise ValueError("motor requires local settings")
+        self.clock = clock
+        self.settings, self.motor = settings, motor
+        self.lock = threading.RLock()
+        self.frames = deque(maxlen=24)
+        self.revision = self.ack = 0
+        self.last_rx = self.last_camera = -math.inf
+        self.state = self.scan = self.remote = None
+        self.active = self.armed = False
+        self.trip = ""
+        self.plan = None
+        self.output = Velocity()
+        self.receipt = "idle"
+        self.gate = None
+        if motor is not None:
+            self.gate = VelocityGate(
+                self.publish, Limits(settings.speed_m_s, settings.yaw_rad_s, 0.14), clock=clock
+            )
+
+    def publish(self, velocity):
+        if velocity == Velocity():
+            code = self.motor.StopMove()
+        else:
+            code = self.motor.Move(velocity.forward_m_s, 0.0, velocity.yaw_rad_s)
+        if code != 0:
+            raise RuntimeError("SDK2 motion request failed")
+        self.output = velocity
+
+    def block(self):
+        now = self.clock()
+        if self.trip:
+            return self.trip
+        if not self.settings:
+            return "readonly"
+        s = self.state
+        if not s or not 0 <= now - s["t"] < STATE_TTL:
+            return "state"
+        if (
+            s["error"]
+            or s["mode"] != self.settings.mode
+            or not all(map(math.isfinite, s["pose"] + s["speed"]))
+        ):
+            return "posture"
+        if not self.scan or not 0 <= now - self.scan["t"] < SCAN_TTL or not self.scan["valid"]:
+            return "scan"
+        distances = self.scan["ranges"]
+        if len(distances) != SECTORS or any(x is None or not math.isfinite(x) for x in distances):
+            return "coverage"
+        if min(distances) <= self.settings.clearance_m:
+            return "obstacle"
+        if not self.remote or not 0 <= now - self.remote[0] < BUTTON_TTL or not self.remote[1]:
+            return "button"
+        if not 0 <= now - self.last_camera < LINK_TTL:
+            return "camera"
+        return ""
+
+    def remember(self, seq, captured, pose):
+        with self.lock:
+            self.last_camera = captured
+            self.frames.append((seq, self.revision, captured, pose))
+
+    def stop(self, fault=""):
+        with self.lock:
+            if fault:
+                self.trip = self.trip or fault
+            self.plan = None
+            self.active = False
+            if self.armed:
+                self.armed = False
+                self.receipt = "halt"
+                try:
+                    self.gate.disarm()
+                except Exception:
+                    self.trip = "sdk"
+                    self.receipt = "error"
+
+    def receive(self, msg, seq):
+        with self.lock:
+            revision = msg["revision"]
+            if (
+                type(revision) is not int
+                or revision < self.revision
+                or type(msg["seq"]) is not int
+                or msg["seq"] != seq
+                or type(msg["run"]) is not bool
+            ):
+                self.stop("protocol")
+                raise ValueError("stale control envelope")
+            now = self.clock()
+            if self.active and now - self.last_rx >= LINK_TTL:
+                self.stop("link")
+            self.last_rx = now
+            if revision != self.revision or not msg["run"]:
+                self.stop()
+                self.revision = revision
+            if not msg["run"] or self.trip:
+                return
+            proposal = msg.get("plan")
+            if not proposal:
+                return
+            source = proposal["source"]
+            if type(source) is not int or not 0 < source <= seq:
+                self.stop("protocol")
+                raise ValueError("invalid source frame")
+            if source <= self.ack:
+                return
+            sample = next((f for f in self.frames if f[0] == source and f[1] == revision), None)
+            if not sample or not 0 <= now - sample[2] < FRAME_TTL:
+                self.ack, self.receipt = source, "expired"
+                if self.gate:
+                    self.stop("expired")
+                return
+            self.ack = source
+            if not self.gate:
+                self.receipt = "preview"
+                return
+            if not isinstance(proposal.get("points"), list) or len(proposal["points"]) != 10:
+                self.stop("trajectory")
+                return
+            reason = self.block()
+            if reason or sample[3] is None:
+                self.stop(reason or "state")
+                return
+            self.plan = (sample[2], sample[3], proposal["points"])
+            self.active = True
+            self.receipt = "queued"
+
+    def tick(self):
+        with self.lock:
+            if not self.active:
+                return
+            try:
+                now = self.clock()
+                reason = self.block()
+                if now - self.last_rx >= LINK_TTL:
+                    reason = "link"
+                elif now - self.plan[0] >= FRAME_TTL:
+                    reason = "expired"
+                if reason:
+                    self.stop(reason)
+                    return
+                try:
+                    command = follow(self.plan[2], self.plan[1], self.state["pose"], self.settings)
+                except (TypeError, ValueError, OverflowError):
+                    self.stop("trajectory")
+                    return
+                if command == Velocity():
+                    self.stop("trajectory")
+                    return
+                if not self.armed:
+                    self.token = self.gate.arm()
+                    self.armed = True
+                    return  # arming itself submits only a stop
+                if not self.gate.offer(self.token, command, now) or not self.gate.tick():
+                    self.stop("timer")
+                    return
+                self.receipt = "sent"
+            except Exception:
+                self.stop("sdk")
+                # A failed publication may have revoked the publisher's lease.
+                try:
+                    self.publish(Velocity())
+                except Exception:
+                    self.receipt = "error"
+
+    def telemetry(self):
+        with self.lock:
+            now = self.clock()
+            state, scan = self.state, self.scan
+            return dict(
+                pose=state["pose"] if state else None,
+                speed=state["speed"] if state else None,
+                mode=state["mode"] if state else None,
+                state_age=round(max(0, now - state["t"]), 3) if state else None,
+                ranges=scan["ranges"] if scan else [],
+                scan_age=round(max(0, now - scan["t"]), 3) if scan else None,
+                calibrated=bool(scan and scan["valid"]),
+                frame_id=scan["frame"] if scan else "",
+                keys=self.remote[2] if self.remote and now - self.remote[0] < BUTTON_TTL else None,
+                block=self.block(),
+                trip=self.trip,
+                ack=self.ack,
+                receipt=self.receipt,
+                output=[self.output.forward_m_s, self.output.yaw_rad_s],
+            )

@@ -1,0 +1,16 @@
+{
+  "stopping_tested": false,
+  "lidar": {
+    "frame": "",
+    "xyz_m": [null, null, null],
+    "rpy_rad": [null, null, null],
+    "height_band_m": [null, null]
+  },
+  "safety": {
+    "mode": null,
+    "deadman_mask": null,
+    "clearance_m": 0.9,
+    "speed_m_s": 0.08,
+    "yaw_rad_s": 0.18
+  }
+}

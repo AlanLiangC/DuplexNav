@@ -9,6 +9,7 @@ import {
   Database,
   FlaskConical,
   Gamepad2,
+  ScanLine,
   GitCompareArrows,
   Grid2X2,
   History,
@@ -36,6 +37,7 @@ const nav = [
   { id: 'history', name: '运行记录', Icon: History },
   { id: 'compare', name: '结果对比', Icon: GitCompareArrows },
   { id: 'abotn', name: 'ABotN', Icon: Box },
+  { id: 'go2', name: 'Go2 实机', Icon: ScanLine },
 ] as const
 
 export function Header({
@@ -51,7 +53,8 @@ export function Header({
   services: () => void
   help: () => void
 }) {
-  const failed = Object.keys(components).filter((key) => !health?.services[key])
+  const required = page === 'go2' ? ['nav'] : Object.keys(components)
+  const failed = required.filter((key) => !health?.services[key])
   return (
     <header className="top-bar">
       <div className="bar-inner">
@@ -80,11 +83,15 @@ export function Header({
           <span>
             {!health
               ? '检测服务'
-              : !failed.length
-                ? '服务就绪'
-                : failed.every((v) => v === 'voice' || v === 'recognizer')
-                  ? '语音未就绪'
-                  : '部分服务离线'}
+              : page === 'go2'
+                ? failed.length
+                  ? '导航服务离线'
+                  : '导航服务就绪'
+                : !failed.length
+                  ? '服务就绪'
+                  : failed.every((v) => v === 'voice' || v === 'recognizer')
+                    ? '语音未就绪'
+                    : '部分服务离线'}
           </span>
           <ChevronDown size={13} />
         </button>

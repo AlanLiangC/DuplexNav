@@ -1,5 +1,7 @@
 # 部署与复现
 
+**Go2 EDU 用户**请先看[现场部署与验收](go2.md)。已有镜像可直接执行 `bash scripts/go2.sh status`，通过 `bash scripts/go2.sh clone gpu-nav` 生成 Mac 端的克隆命令。Mac 和镜像共用同一仓库，Orin 只需接收采集器。只读联调使用网关、导航及可选的视觉服务，不需要启动 Isaac Sim 或语音服务。
+
 命令从项目根目录执行，示例按 Bash 编写。已有工作空间只需[打开工作台](../README.md#打开这台服务器的工作台)。重新部署使用新的 `DUPLEX_LOCAL`，无需改系统 Python 或全局缓存。
 
 [架构图与控制时序](architecture.md) · [运行效率与显存采样](results/efficiency.md) · [离线重算运行效率](#离线重算运行效率)

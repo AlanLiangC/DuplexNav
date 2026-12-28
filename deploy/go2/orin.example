@@ -1,0 +1,9 @@
+# Orin only, ~/.config/duplexnav-go2/orin.env
+# Source your own ROS workspace setup if needed.
+UNITREE_SETUP=''
+# Empty = detect ONLY a directly connected 192.168.123.x route.
+DDS_NIC=''
+CLOUD_TOPIC='/utlidar/cloud'
+CAMERA='pinhole'
+SDK_PYTHON='/usr/bin/python3'
+ROS_PYTHON='/usr/bin/python3'

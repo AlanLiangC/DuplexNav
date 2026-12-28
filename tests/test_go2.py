@@ -1,0 +1,376 @@
+"""Go2 boundary tests. No hardware imports, network connection or motor publisher."""
+
+import ast
+import asyncio
+import base64
+import io
+import math
+import os
+import shutil
+import subprocess
+import tarfile
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from PIL import Image
+from starlette.websockets import WebSocketDisconnect
+
+from adapters.go2 import agent
+from adapters.go2.control import LocalControl, Safety, Velocity, follow
+from adapters.go2.lidar import cloud, validate
+from adapters.go2.policy import FieldPolicy
+from evaluation import runner
+from gateway.app import create_app
+from gateway.go2 import PROTOCOL, Action, Hello, Hub, Sample
+from nav.lightnav import Prediction
+
+LIMITS = Safety(3, 8, 0.8, 0.1, 0.2)
+POSE = [0.0, 0.0, 0.0]
+POINTS = [[0.1 * i, 0.0, 0.0] for i in range(1, 11)]
+HELLO = dict(protocol=PROTOCOL, mode="shadow", interface="test", camera="pinhole")
+CLIENT = {"origin": "http://testserver", "x-duplex-tab": "browser-123456"}
+USER = ("uid", "browser-123456")
+
+
+def jpeg():
+    data = io.BytesIO()
+    Image.new("RGB", (128, 96), "navy").save(data, format="JPEG")
+    return base64.b64encode(data.getvalue()).decode()
+
+
+class Clock:
+    now = 10.0
+
+    def __call__(self):
+        return self.now
+
+
+class FakeMotor:
+    def __init__(self):
+        self.sent = []
+        self.failed = False
+
+    def StopMove(self):
+        self.sent.append("stop")
+        return 0
+
+    def Move(self, *v):
+        self.sent.append(v)
+        return int(self.failed)
+
+
+def fresh(ctrl):
+    now = ctrl.clock()
+    ctrl.scan = dict(t=now, valid=True, ranges=[2.0] * 36, frame="test")
+    ctrl.state = dict(t=now, pose=POSE, speed=POSE, error=0, mode=LIMITS.mode)
+    ctrl.remote = (now, True, LIMITS.deadman_mask)
+
+
+def proposal(seq=1, revision=0, points=POINTS):
+    return dict(seq=seq, revision=revision, run=True, plan=dict(source=seq, points=points))
+
+
+def moving():
+    c = LocalControl(LIMITS, FakeMotor(), clock=Clock())
+    fresh(c)
+    c.remember(1, c.clock(), POSE)
+    c.receive(proposal(), 1)
+    assert c.motor.sent == []
+    c.tick()
+    assert c.motor.sent == ["stop"]
+    c.clock.now += 0.04
+    c.tick()
+    assert c.motor.sent[-1] == (0.1, 0, 0) and c.receipt == "sent"
+    return c
+
+
+def test_shadow_has_no_publisher_and_rejects_expired_frames():
+    c = LocalControl(clock=Clock())
+    c.remember(1, c.clock(), None)
+    c.receive(proposal(), 1)
+    c.tick()
+    assert c.receipt == "preview" and c.gate is None and c.motor is None
+    c.remember(2, c.clock(), None)
+    c.clock.now += 1
+    c.receive(proposal(2), 2)
+    assert c.receipt == "expired" and not c.active
+    assert c.telemetry()["block"] == "readonly"
+    with pytest.raises(ValueError):
+        LocalControl(None, FakeMotor())
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "button",
+        "obstacle",
+        "state",
+        "posture",
+        "scan",
+        "coverage",
+        "link",
+        "expired",
+        "camera",
+        "trajectory",
+        "sdk",
+        "timer",
+    ],
+)
+def test_live_trip_latched_even_after_recovery(fault):
+    c = moving()
+    c.clock.now += 0.04
+    if fault == "button":
+        c.remote = (c.clock(), False, 0)
+    elif fault == "obstacle":
+        c.scan["ranges"][30] = 0.45
+    elif fault == "state":
+        c.state["t"] -= 0.3
+    elif fault == "posture":
+        c.state["error"] = 1
+    elif fault == "scan":
+        c.scan["valid"] = False
+    elif fault == "coverage":
+        c.scan["ranges"][6] = None
+    elif fault == "link":
+        c.last_rx -= 0.4
+    elif fault == "expired":
+        c.plan = (c.clock() - 0.9, POSE, POINTS)
+    elif fault == "camera":
+        c.last_camera -= 0.5
+    elif fault == "trajectory":
+        c.plan = (c.clock(), POSE, [[math.nan, 0, 0]])
+    elif fault == "sdk":
+        c.motor.failed = True
+    elif fault == "timer":
+        c.clock.now += 0.16
+        fresh(c)
+    c.tick()
+    assert c.motor.sent[-1] == "stop" and c.trip == fault and not c.armed
+    length = len(c.motor.sent)
+    fresh(c)
+    c.remember(2, c.clock(), POSE)
+    c.receive(proposal(2), 2)
+    c.tick()
+    assert c.trip == fault and len(c.motor.sent) == length
+
+
+def test_generation_mismatch_and_hold_disarm():
+    c = moving()
+    c.receive(dict(seq=2, revision=1, run=False), 2)
+    assert c.motor.sent[-1] == "stop" and not c.trip and not c.armed
+    with pytest.raises(ValueError):
+        c.receive(proposal(3), 3)
+    assert c.trip == "protocol"
+
+
+def test_follow_compensates_and_refuses_reverse():
+    assert follow([[-0.3, 0, 0]], POSE, POSE, LIMITS) == Velocity()
+    assert follow([[0, 0, 0.7]], POSE, POSE, LIMITS) == Velocity(0, 0.2)
+    assert follow(POINTS, POSE, [0.03, 0, 0.2], LIMITS).yaw_rad_s < 0
+    assert follow(POINTS, POSE, [0.18, 0, 0], LIMITS) == Velocity()
+    with pytest.raises(ValueError):
+        follow(POINTS, POSE, [1, 0, 0], LIMITS)
+    for mask in [0, 3, False, 65536]:
+        with pytest.raises(ValueError):
+            Safety(3, mask, 1, 0.1, 0.2)
+
+
+def test_cloud_crop_strides_endian_and_sectors():
+    settings = validate(
+        dict(frame="scan", xyz_m=[0, 0, 0], rpy_rad=[0, 0, math.pi / 2], height_band_m=[0.1, 0.6])
+    )
+    msg = SimpleNamespace(
+        is_bigendian=True,
+        point_step=16,
+        row_step=36,
+        width=2,
+        height=2,
+        fields=[SimpleNamespace(name=n, offset=i * 4, datatype=7, count=1) for i, n in enumerate("xyz")],
+        data=np.array(
+            [[2, 0, 0.2, 5, 0, 1, 0.4, 0, 7], [0.1, 0, 0, 0, 0, 0, math.nan, 0, 0]], dtype=">f4"
+        ).tobytes(),
+    )
+    ranges = cloud(msg, settings)
+    assert ranges.count(None) == 34 and ranges[9] == 2 and ranges[18] == 1
+    with pytest.raises(ValueError):
+        validate({**settings, "height_band_m": [0.2, 0.3]})
+    msg.fields[0].datatype = 8
+    with pytest.raises(ValueError):
+        cloud(msg, settings)
+
+
+def test_route_refuses_default_wifi(monkeypatch):
+    monkeypatch.setattr(
+        agent.subprocess,
+        "check_output",
+        lambda *a, **kw: '[{"dev":"wlan0","prefsrc":"192.168.1.23","gateway":"192.168.1.1"}]',
+    )
+    assert agent.interface_for_robot() is None
+    monkeypatch.setattr(
+        agent.subprocess, "check_output", lambda *a, **kw: '[{"dev":"eth9","prefsrc":"192.168.123.77"}]'
+    )
+    assert agent.interface_for_robot() == "eth9"
+
+
+def test_mac_install_uses_checkout_files_only(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    checkout = tmp_path / "Mac checkout"
+    deploy = checkout / "deploy/go2"
+    deploy.mkdir(parents=True)
+    for name in ("mac.sh", "orin.sh", "orin.example", "safety.example.json"):
+        shutil.copyfile(root / "deploy/go2" / name, deploy / name)
+    sources = ["adapters/__init__.py"] + [
+        f"adapters/go2/{m}.py" for m in ("__init__", "agent", "control", "lidar", "sensors", "velocity")
+    ]
+    (checkout / "adapters/go2").mkdir(parents=True)
+    for name in sources:
+        shutil.copyfile(root / name, checkout / name)
+    (deploy / "hosts.local").write_text("gpu-test\norin-test\n")
+    (deploy / "safety.json").write_text("private")
+    (checkout / "adapters/go2/policy.py").write_text("GPU only")
+    wheel = "websockets-13.1-py3-none-any.whl"
+    (deploy / wheel).touch()
+    # Capture the exact tar stream while isolating the installer from the network.
+    for name, command in {
+        "ssh": 'cat > "$TEST_STREAM"',
+        "shasum": "cat >/dev/null",
+        "curl": "exit 1",
+    }.items():
+        binary = tmp_path / name
+        binary.write_text("#!/bin/sh\n" + command + "\n")
+        binary.chmod(0o700)
+    stream = tmp_path / "stream.tar.gz"
+    monkeypatch.setenv("TEST_STREAM", str(stream))
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    subprocess.run(["bash", "deploy/go2/mac.sh", "install"], cwd=checkout, check=True)
+    with tarfile.open(stream, "r:gz") as files:
+        assert set(files.getnames()) == {*sources, "orin.sh", "orin.example", "safety.example.json", wheel}
+        for name in sources:
+            data = files.extractfile(name).read()
+            assert data == (root / name).read_bytes()
+            ast.parse(data, feature_version=(3, 8))
+
+
+def test_auth_and_pair_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "RUNS", tmp_path / "runs")
+    key = "tests-only-private-phrase"
+    app = create_app(key=key, static_root=tmp_path / "no-frontend")
+    with TestClient(app) as c:
+        assert c.get("/v1/go2").status_code == 401
+        assert c.post("/v1/login", headers=CLIENT, json=dict(key=key)).is_success
+        assert c.get("/v1/go2").json()["commit"] == app.state.go2.commit
+        assert (
+            c.post(
+                "/v1/go2/action", headers={**CLIENT, "origin": "https://other.test"}, json=dict(op="pair")
+            ).status_code
+            == 403
+        )
+        code = c.post("/v1/go2/action", headers=CLIENT, json=dict(op="pair")).json()["code"]
+        auth = {"Authorization": "Bearer " + code}
+        for dest, headers in [("watch", {}), ("edge", {}), ("edge", {**auth, **CLIENT})]:
+            with (
+                pytest.raises(WebSocketDisconnect),
+                c.websocket_connect("/v1/go2/" + dest, headers=headers),
+            ):
+                pass
+        with c.websocket_connect("/v1/go2/edge", headers=auth) as e:
+            e.send_json({**HELLO, "commit": "deadbeef0000"})
+            assert e.receive_json()["mode"] == "shadow"
+            assert c.get("/v1/go2").json()["device"]["commit"] == "deadbeef0000"
+            data = dict(seq=1, revision=0, telemetry={}, image=jpeg(), captured=1)
+            e.send_json(data)
+            assert not e.receive_json()["run"]
+            assert c.get("/v1/go2").json()["image"] == ""
+            with c.websocket_connect("/v1/go2/watch", headers=CLIENT) as w:
+                w.send_json(dict(visible=True, tab=USER[1], last=""))
+                snapshot = w.receive_json()
+                assert snapshot["image"] == data["image"]
+                assert code not in str(snapshot)
+            e.send_json(data)
+            with pytest.raises(WebSocketDisconnect):
+                e.receive_json()
+        with pytest.raises(WebSocketDisconnect), c.websocket_connect("/v1/go2/edge", headers=auth):
+            pass
+
+
+class Navigator:
+    session_id = ""
+    dt = 0.1
+    reconnects = 0
+
+    def __init__(self):
+        self.ready = threading.Event()
+
+    def reset(self, session, instruction):
+        self.session_id = session
+
+    def predict(self, frame):
+        assert self.ready.wait(timeout=2)
+        return Prediction(False, tuple(map(tuple, POINTS)), 40, 1)
+
+    def close(self):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_late_result_pause_tab_and_resume(tmp_path):
+    nav = Navigator()
+    hub = Hub(tmp_path, lambda *a, **kw: FieldPolicy(*a, navigator=nav, **kw), clock=Clock())
+    otp = hub.command(Action(op="pair"), USER)
+    hub.clock.now += 181
+    assert not hub.consume("Bearer " + otp["code"])
+    device = hub.connect(Hello(**{**HELLO, "mode": "live"}))
+
+    def act(op, text="", who=USER, confirm=True, rev=None):
+        return hub.command(
+            Action(
+                op=op,
+                device=device,
+                text=text,
+                revision=hub.revision if rev is None else rev,
+                confirm_live=confirm,
+            ),
+            who,
+        )
+
+    def send(seq, block=""):
+        return hub.sample(
+            Sample(seq=seq, captured=seq, image=jpeg(), revision=hub.revision, telemetry={"block": block})
+        )
+
+    send(1)
+    with pytest.raises(HTTPException):
+        act("start", "go ahead")
+    hub.watchers[USER] = hub.clock() + 8
+    with pytest.raises(HTTPException):
+        act("start", "go ahead", confirm=False)
+    act("start", "go ahead")
+    send(2)
+    p = hub.policy
+    with pytest.raises(HTTPException):
+        act("replace", "turn left", ("other", "tab"))
+    act("hold")
+    nav.ready.set()
+    await asyncio.wait_for(p.pending, 2)
+    assert not p.waiting and not p.last and p.r.state == "HELD"
+    decisions = p.r.decision
+    assert not send(3)["run"] and p.r.decision == decisions
+    with pytest.raises(HTTPException):
+        act("resume", rev=0)
+    act("resume")
+    send(4)
+    await asyncio.wait_for(p.pending, 2)
+    assert send(5)["plan"]["source"] == 4
+    assert not send(6, "obstacle")["run"] and not p.waiting
+    assert not send(7)["run"]
+    act("resume")
+    hub.clock.now += 2
+    hub.check()
+    assert p.r.state == "HELD" and not p.waiting
+    act("end")
+    hub.detach("test")
