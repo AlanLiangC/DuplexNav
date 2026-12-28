@@ -10,7 +10,8 @@ import math
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Optional
 
 from adapters.go2.velocity import Limits, Velocity, VelocityGate
 
@@ -21,47 +22,52 @@ SCAN_TTL = 0.35
 BUTTON_TTL = 0.20
 SECTORS = 36
 MCF_FREEWALK = 100
+STANDARD_MODES = (0, 1, 3)  # Default stand, balance stand, locomotion.
 TURN_RADIUS_M = 0.05
 ALIGN_RAD = 0.42
 
 
 @dataclass(frozen=True)
 class Safety:
-    mode: int
-    deadman_mask: int
-    clearance_m: float
-    speed_m_s: float
-    yaw_rad_s: float
-    controller: str = "standard"
+    speed_m_s: float = 0.08
+    yaw_rad_s: float = 0.18
+    controller: str = "auto"
+    mode: Optional[int] = None
+
+    @classmethod
+    def from_config(cls, config):
+        # Older installs also stored a radio mask and a LiDAR clearance here.
+        values = (config or {}).get("safety") or {}
+        options = ("speed_m_s", "yaw_rad_s", "controller", "mode")
+        return cls(**{k: values[k] for k in options if k in values})
+
+    @property
+    def supports_mcf(self):
+        return self.controller != "standard" and self.mode in (None, MCF_FREEWALK)
 
     def __post_init__(self):
         if not (
-            type(self.mode) is int
-            and 0 < self.mode <= 255
-            and (
-                self.controller == "standard"
-                or (self.controller == "mcf" and self.mode == MCF_FREEWALK)
-            )
-            and type(self.deadman_mask) is int
-            and 0 < self.deadman_mask <= 65535
-            and bin(self.deadman_mask).count("1") == 1
-            and 0.65 <= self.clearance_m <= 3
+            self.controller in ("auto", "standard", "mcf")
+            and (self.mode is None or type(self.mode) is int and 0 <= self.mode <= 255)
+            and (self.controller != "mcf" or self.mode in (None, MCF_FREEWALK))
+            and type(self.speed_m_s) in (int, float)
+            and type(self.yaw_rad_s) in (int, float)
             and 0 < self.speed_m_s <= 0.15
             and 0 < self.yaw_rad_s <= 0.35
         ):
-            raise ValueError("invalid local safety settings")
+            raise ValueError("invalid local motion settings")
 
     def accepts_state(self, state, mcf_checked_at, now):
         if not all(map(math.isfinite, state["pose"] + state["speed"])):
             return False
-        if self.controller == "standard":
-            return state["error"] == 0 and state["mode"] == self.mode
-        # Only a locally commissioned MCF profile can interpret this field as a
-        # mode. Never infer the controller from a nonzero error_code alone.
+        if self.controller != "mcf" and state["error"] == 0:
+            return state["mode"] in STANDARD_MODES if self.mode is None else state["mode"] == self.mode
+        # Only interpret the MCF field mapping with a fresh, read-only CheckMode reply.
         return (
-            0 <= now - mcf_checked_at < LINK_TTL
+            self.supports_mcf
+            and 0 <= now - mcf_checked_at < LINK_TTL
             and state["mode"] == 0
-            and state["error"] == self.mode
+            and state["error"] == MCF_FREEWALK
         )
 
 
@@ -163,6 +169,14 @@ class LocalControl:
             raise RuntimeError("SDK2 motion request failed")
         self.output = velocity
 
+    def record_mcf(self, checked_at):
+        with self.lock:
+            # After identification, a changed mode code cannot silently fall
+            # back to the standard firmware interpretation of the same fields.
+            if self.settings.controller == "auto" and math.isfinite(checked_at):
+                self.settings = replace(self.settings, controller="mcf")
+            self.mcf_checked_at = checked_at
+
     def block(self):
         now = self.clock()
         if self.trip:
@@ -174,15 +188,6 @@ class LocalControl:
             return "state"
         if not self.settings.accepts_state(s, self.mcf_checked_at, now):
             return "posture"
-        if not self.scan or not 0 <= now - self.scan["t"] < SCAN_TTL or not self.scan["valid"]:
-            return "scan"
-        distances = self.scan["ranges"]
-        if len(distances) != SECTORS or any(x is None or not math.isfinite(x) for x in distances):
-            return "coverage"
-        if min(distances) <= self.settings.clearance_m:
-            return "obstacle"
-        if not self.remote or not 0 <= now - self.remote[0] < BUTTON_TTL or not self.remote[1]:
-            return "button"
         if not 0 <= now - self.last_camera < LINK_TTL:
             return "camera"
         return ""
@@ -309,7 +314,7 @@ class LocalControl:
                 scan_age=round(max(0, now - scan["t"]), 3) if scan else None,
                 calibrated=bool(scan and scan["valid"]),
                 frame_id=scan["frame"] if scan else "",
-                keys=self.remote[2] if self.remote and now - self.remote[0] < BUTTON_TTL else None,
+                keys=self.remote[1] if self.remote and now - self.remote[0] < BUTTON_TTL else None,
                 block=self.block(),
                 trip=self.trip,
                 ack=self.ack,

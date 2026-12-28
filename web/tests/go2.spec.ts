@@ -25,6 +25,8 @@ test('Go2 standby, onboarding, responsive layout and archive session', async ({ 
   await expect(
     page.getByText('bash deploy/go2/mac.sh setup && bash deploy/go2/mac.sh doctor'),
   ).toBeVisible()
+  await expect(page.getByText('bash deploy/go2/mac.sh drive', { exact: true })).toBeVisible()
+  await expect(page.getByText(/无需填写 safety.json/)).toBeVisible()
   await expect(page.locator('.g2-version')).toContainText((await status()).commit)
   await page.keyboard.press('Escape')
   await button(page, '放大画面').click()

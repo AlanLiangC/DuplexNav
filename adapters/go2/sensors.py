@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from adapters.go2.control import BUTTON_TTL, LINK_TTL, LocalControl, Safety
+from adapters.go2.control import BUTTON_TTL, LINK_TTL, MCF_FREEWALK, LocalControl, Safety
 from adapters.go2.lidar import validate
 
 
@@ -102,14 +102,10 @@ class Native:
     def __init__(self, interface, topic, config=None, drive=False, *, ros_python="/usr/bin/python3"):
         from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
         from unitree_sdk2py.go2.video.video_client import VideoClient
-        from unitree_sdk2py.idl.unitree_go.msg.dds_ import SportModeState_, WirelessController_
+        from unitree_sdk2py.idl.unitree_go.msg.dds_ import SportModeState_
 
-        calibration = validate(config["lidar"]) if config else None
-        if drive and (not calibration or not topic or config.get("stopping_tested") is not True):
-            raise ValueError("local commissioning required")
-        limits = Safety(**config["safety"]) if drive else None
+        limits = Safety.from_config(config) if drive else None
         ChannelFactoryInitialize(0, interface)
-        monitor = mode_client(0.15) if limits and limits.controller == "mcf" else None
         self.video = VideoClient()
         self.video.SetTimeout(0.8)
         self.video.Init()
@@ -128,43 +124,66 @@ class Native:
                 self.last_stamp = stamp
                 self.ctrl.state = latest_state(msg)
 
-        def remote(msg):
-            keys = int(msg.keys)
-            neutral = all(math.isfinite(x) and abs(x) < 0.09 for x in (msg.lx, msg.ly, msg.rx, msg.ry))
-            held = bool(limits and keys == limits.deadman_mask and neutral)
-            self.ctrl.remote = (time.monotonic(), held, keys)
-
-        for name, kind, callback in [
-            ("rt/sportmodestate", SportModeState_, motion),
-            ("rt/lf/sportmodestate", SportModeState_, motion),
-            ("rt/wirelesscontroller", WirelessController_, remote),
-        ]:
+        def subscribe(name, kind, callback):
             sub = ChannelSubscriber(name, kind)
             sub.Init(callback)
             self.subs.append(sub)
-        if self.preview is not None:
-            from unitree_sdk2py.idl.unitree_go.msg.dds_ import LowState_
 
-            sub = ChannelSubscriber("rt/lf/lowstate", LowState_)
-            sub.Init(self.preview.observe)
-            self.subs.append(sub)
+        for name in ("rt/sportmodestate", "rt/lf/sportmodestate"):
+            subscribe(name, SportModeState_, motion)
+
+        def remote(msg):
+            self.ctrl.remote = (time.monotonic(), int(msg.keys))
+
+        # Radio and point cloud are dashboard telemetry only.
+        try:
+            from unitree_sdk2py.idl.unitree_go.msg.dds_ import WirelessController_
+
+            subscribe("rt/wirelesscontroller", WirelessController_, remote)
+        except Exception as exc:
+            print("Optional wireless telemetry unavailable:", exc, file=sys.stderr)
+        if self.preview is not None:
+            try:
+                from unitree_sdk2py.idl.unitree_go.msg.dds_ import LowState_
+
+                subscribe("rt/lf/lowstate", LowState_, self.preview.observe)
+            except Exception as exc:
+                print("Optional LowState preview unavailable:", exc, file=sys.stderr)
         if topic:
             args = [ros_python, "-m", "adapters.go2.lidar", topic]
-            if calibration:
-                args += ["--calibration", json.dumps(calibration)]
-            self.cloud_process = subprocess.Popen(
-                args, stdout=subprocess.PIPE, text=True, env=ros_environment()
-            )
-            threading.Thread(target=self._read_ranges, daemon=True).start()
-        if monitor is not None:
-            self.monitor_thread = threading.Thread(target=self._watch_mcf, args=(monitor,), daemon=True)
+            if config and config.get("lidar"):
+                try:
+                    args += ["--calibration", json.dumps(validate(config["lidar"]))]
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    print("Incomplete LiDAR display settings. Showing raw ranges.", file=sys.stderr)
+            try:
+                self.cloud_process = subprocess.Popen(
+                    args, stdout=subprocess.PIPE, text=True, env=ros_environment()
+                )
+            except OSError as exc:
+                print("Optional PointCloud2 reader unavailable:", exc, file=sys.stderr)
+            else:
+                threading.Thread(target=self._read_ranges, daemon=True).start()
+        if limits and limits.supports_mcf:
+            self.monitor_thread = threading.Thread(target=self._watch_mcf, daemon=True)
             self.monitor_thread.start()
 
-    def _watch_mcf(self, client):
-        # Keep SDK calls off the control timer. Any query failure invalidates
-        # the confirmation, and a stalled query expires inside LocalControl.
+    def _watch_mcf(self):
+        # Standard firmware needs no mode-switching client. Only query ambiguous
+        # MCF state fields, off the control timer. Never switch the robot's mode.
+        client = None
         while not self.monitor_stop.is_set():
-            self.ctrl.mcf_checked_at = confirm_mcf(client)
+            state = self.ctrl.state
+            if state and state["mode"] == 0 and state["error"] == MCF_FREEWALK:
+                if client is None:
+                    try:
+                        client = mode_client(0.15)
+                    except Exception as exc:
+                        print("MCF query unavailable:", exc, file=sys.stderr)
+                        return
+                self.ctrl.record_mcf(confirm_mcf(client))
+            else:
+                self.ctrl.record_mcf(-math.inf)
             if self.monitor_stop.wait(0.20):
                 return
 

@@ -1,8 +1,18 @@
 # DuplexNav · Go2 EDU 现场部署
 
-适用设备为 Go2 EDU、Jetson Orin、ROS 2 Foxy、原生前视相机与雷达。Mac 同时连接机器人 Wi-Fi 和能 SSH 到 GPU 镜像的 VPN。推理保留在远程 Ubuntu 主机。G1 Pro 需要单独适配，不能运行本项目的 Go2 运动程序。
+适用设备为 Go2 EDU、Jetson Orin 和原生前视相机。Mac 同时连接机器人 Wi-Fi 和能 SSH 到 GPU 镜像的 VPN。推理保留在远程 Ubuntu 主机。ROS 2 Foxy 用于可选的原生雷达显示。G1 Pro 需要单独适配。
 
-**第一轮只做只读接入。** 完成第 1 至 5 步，可以在浏览器查看实机画面、雷达、里程计、轨迹建议，使用文字提问、暂停、改道和追加目标。此时机器狗不会收到本程序的运动指令。第 6 节单独说明受控运动的现场准入条件。通电、场地、接管和停机始终由现场人员负责。
+**只读预览用 `shadow`，实机控制用 `drive`。** 两者共用同一套安装和配对流程，任选其一。相机和运动状态用于导航，雷达和手柄只供显示。无需雷达安装高度、高度范围、按键掩码或 `safety.json`。靠近障碍或松开按键不会触发 DuplexNav 停车，请保留独立停车手段。
+
+已完成配对的旧版用户，先断开原会话并保留隧道。若 Mac 的 `origin` 指向 GPU 镜像，在项目根目录执行以下命令即可升级并进入实机配对。
+
+```bash
+git pull --ff-only &&
+bash deploy/go2/mac.sh install &&
+bash deploy/go2/mac.sh drive
+```
+
+在网页「Go2 实机」点「配对 Orin」，把新配对码粘贴到终端。确认实机任务后才会发送运动请求。详见第 6 节。
 
 ## 1　GPU 镜像
 
@@ -25,7 +35,7 @@ bash scripts/go2.sh clone root@localhost:2223
 
 **后续对齐**。在镜像里提交需要同步的改动。Mac 在同一个克隆目录执行 `git pull --ff-only`。如果 Mac 的 `origin` 已经指向其他仓库，可从上面打印的命令取出 SSH 仓库地址，使用 `git remote add gpu <SSH仓库地址>` 和 `git pull --ff-only gpu master`，保留原有远端。更新网关代码后，在镜像空闲时重启控制台。更新机载代码后在 Mac 重跑 `bash deploy/go2/mac.sh install` 和 `check`。
 
-通过 `git rev-parse --short=12 HEAD` 查看本地提交号。`bash scripts/go2.sh status` 和网页「部署链路 → 详情」可核对运行中的 GPU 网关和已配对 Orin 的源码版本。Mac 脚本也会打印版本。`-dirty` 表明存在未提交的已跟踪文件变更，`unknown` 表示无法识别版本。提交号用于排查版本差异，现场标定和环境依赖仍需单独核对。
+通过 `git rev-parse --short=12 HEAD` 查看本地提交号。`bash scripts/go2.sh status` 和网页「部署链路 → 详情」可核对运行中的 GPU 网关和已配对 Orin 的源码版本。Mac 脚本也会打印版本。`-dirty` 表明存在未提交的已跟踪文件变更，`unknown` 表示无法识别版本。提交号用于排查版本差异，环境依赖仍需单独核对。
 
 ## 2　Mac 的双端网络
 
@@ -77,7 +87,7 @@ bash deploy/go2/mac.sh install && bash deploy/go2/mac.sh check
 bash deploy/go2/mac.sh probe
 ```
 
-`install` 不需要 sudo，不替换机载 Python、ROS 或 SDK。只传白名单中的文件。采集器使用 Python 3.8 及以上，通过独立的 [websockets 13.1 纯 Python wheel](https://pypi.org/project/websockets/13.1/#files) 建立连接。Mac 首次安装时下载依赖到 `deploy/go2/`，Git 会忽略该文件。离线环境可以提前把 `websockets-13.1-py3-none-any.whl` 放在该目录。Mac 和 Orin 均校验文件摘要。Orin 已具备 SDK 和 ROS 时不需要访问外网。
+`install` 不需要 sudo，不替换机载 Python、ROS 或 SDK。只传白名单中的文件。采集器使用 Python 3.8 及以上，通过独立的 [websockets 13.1 纯 Python wheel](https://pypi.org/project/websockets/13.1/#files) 建立连接。Mac 首次安装时下载依赖到 `deploy/go2/`，Git 会忽略该文件。离线环境可以提前把 `websockets-13.1-py3-none-any.whl` 放在该目录。Mac 和 Orin 均校验文件摘要。Orin 已具备 SDK2、NumPy 和 OpenCV 时不需要访问外网。
 
 ### 修复 Orin 缺少 unitree_sdk2py
 
@@ -94,32 +104,34 @@ bash deploy/go2/mac.sh shadow
 - `sdk` 包含同步和安装采集器的步骤。它先检查 `orin.env` 指定的解释器。使用默认值时，还检查 `~/.venvs/go2/bin/python`、当前 `python3`，再检查项目的私有依赖目录。如果 SDK 已安装在其他环境，可指定 `SDK_PYTHON` 的绝对路径后重跑 `install`，无需构建。Mac 的 Conda 环境不会改变 Orin 的解释器。
 - Mac 将 [SDK2 源码](https://github.com/unitreerobotics/unitree_sdk2_python/tree/814556d15970dd2ecf1c9984e845ca02ab07e206)、[Cyclone DDS 0.10.5 原生库](https://github.com/eclipse-cyclonedds/cyclonedds/tree/abb064e35b6fbc79554c255ff8b371333e87b029)、[0.10.2 Python 绑定](https://pypi.org/project/cyclonedds/0.10.2/) 和构建依赖下载到 `deploy/go2/sdk-cache/`，依照 [sdk.lock](../deploy/go2/sdk.lock) 校验后通过 SSH 传输。Mac 无法访问下载站时可按清单中的文件名预填缓存。Orin 端再次校验，按需在本机编译，不依赖 Orin 联网。
 - 依赖只装到 `~/.local/share/duplexnav-go2/sdk2/`，通过采集器进程的环境变量加载。普通终端直接运行 `python3 -c 'import unitree_sdk2py'` 可能仍找不到它。请用 `bash deploy/go2/mac.sh doctor` 验收。脚本保留现有配置，使用机载 OpenCV 和 NumPy，不改系统 Python、ROS 或 Foxy 的 DDS 库。
-- 首次编译需要 C 编译器、make、CMake 3.16 及以上、对应 Python 的开发头文件。如果提示缺少工具或 `Python.h`，默认 Ubuntu 系统解释器可在有权限的 Orin 终端用 `sudo apt-get install build-essential cmake python3-dev` 补齐，再从 Mac 重试。若缺少 `cv2` 或 `numpy`，先核对 Jetson 预装包与解释器。若报错来自 `rclpy`，请单独核对 Foxy 初始化脚本和 `ROS_PYTHON`。
-- 应依次看到 `ROS PointCloud2 OK`、`SDK2 + OpenCV OK`、`Go2 collector ready`。只有安装检查全部成功才写入版本号。之后检查实际传感器读数，`shadow` 提示输入配对码时再去网页生成，以免编译期间过期。
+- 首次编译需要 C 编译器、make、CMake 3.16 及以上、对应 Python 的开发头文件。如果提示缺少工具或 `Python.h`，默认 Ubuntu 系统解释器可在有权限的 Orin 终端用 `sudo apt-get install build-essential cmake python3-dev` 补齐，再从 Mac 重试。若缺少 `cv2` 或 `numpy`，先核对 Jetson 预装包与解释器。缺少 `rclpy` 只影响点云显示。
+- 看到 `SDK2 + OpenCV OK` 和 `Go2 collector ready` 表示安装完成并写入版本号。`ROS PointCloud2 OK` 为可选项。等终端提示输入配对码时再去网页生成，以免编译期间过期。
 
 ### 核对传感器所用网卡
 
 Wi-Fi 地址只用于 SSH。采集器通过 `ip -j route get 192.168.123.161` 查找源地址为 `192.168.123.*` 的直连路由。这个地址仅用于选路查询，不会向它发送控制指令。路由不符合时采集器要求指定网卡。不要为此修改当前 SSH 使用的地址或路由。
 
-遇到缺失依赖、话题或路由，在 **Orin** 的 SSH 终端里执行以下只读检查，按本机输出编辑配置。
+在 **Orin** 的 SSH 终端里检查网卡和配置。仅排查雷达显示时需要后面的 ROS 命令。
 
 ```bash
 ip -br -4 addr
 ip route get 192.168.123.161
+nano ~/.config/duplexnav-go2/orin.env
+
+# 可选的点云诊断
 source /opt/ros/foxy/setup.bash
 source ~/.config/duplexnav-go2/orin.env
 if [ -n "$UNITREE_SETUP" ]; then source "$UNITREE_SETUP"; fi
 ros2 topic list -t | grep -Ei 'cloud|lidar|sportmode|wireless'
 ros2 topic info "$CLOUD_TOPIC"
 timeout 5 ros2 topic echo --no-arr "$CLOUD_TOPIC" | head -45
-nano ~/.config/duplexnav-go2/orin.env
 ```
 
 | 现场配置 | 如何选择 |
 |---|---|
 | `DDS_NIC` | 填连接机器狗内部网络的真实接口名。自动选路错误时手动指定。SDK2 使用 DDS domain 0。 |
 | `UNITREE_SETUP` | 按需填写机载 ROS 工作区初始化脚本的绝对路径。脚本先加载 Foxy，再加载这里指定的设置。检查 Cyclone DDS 所绑定的网卡和 ROS domain。此文件会作为本地受信任的 shell 脚本加载。 |
-| `CLOUD_TOPIC` | 默认尝试 `/utlidar/cloud`。确认类型为 `sensor_msgs/msg/PointCloud2` 且带 float32 的 xyz。名称与 frame 以现场为准。空字符串可用于排查只读视频，此时无法通过完整自检或进入运动模式。 |
+| `CLOUD_TOPIC` | 默认尝试 `/utlidar/cloud`。显示雷达需要 `sensor_msgs/msg/PointCloud2` 和 float32 的 xyz。设为 `''` 可关闭点云读取。缺少点云或 ROS 时仍可运行 `check`、`shadow` 和 `drive`。 |
 | `CAMERA` | 初始选择 `pinhole`，若确认视频流为鱼眼投影，可设为 `fisheye`。它是模型输入配置，不进行畸变矫正。运动前核对视频是否镜像、朝向和模型坐标。 |
 | `SDK_PYTHON` | 能导入 `unitree_sdk2py`、`cv2`、`numpy` 的 Python 解释器绝对路径。 |
 | `ROS_PYTHON` | 与已安装的 Foxy 匹配、可导入 `rclpy`、`sensor_msgs`、`numpy` 的解释器，默认 `/usr/bin/python3`。点云在独立进程读取。 |
@@ -130,10 +142,10 @@ nano ~/.config/duplexnav-go2/orin.env
 
 **验收读数**
 
-- `check` 通过仅说明能采到传感器数据。另看 `Motion controller`、`SportModeState` 和 `LiDAR source age at receipt`。MCF 固件的状态字段可能与通用 ROS 2 示例不同，不能单凭非零 `error_code` 诊断硬件故障。字段匹配也不能证明整机无故障。点云接收时龄与源时间戳是两个读数，源时龄必须在 0 到 350 毫秒以内，且时间戳递增。
+- `check` 通过仅说明能采到相机与运动状态。另看 `Motion controller`、`SportModeState` 和可选的 `LiDAR source age at receipt`。MCF 固件的状态字段可能与通用 ROS 2 示例不同。点云源时龄与接收时龄只用于诊断和显示。
 - 在 MCF 机身上，`check` 还尝试匹配只读模式查询的请求和回包。若回包与点云使用同一机身时钟，`LiDAR age estimate` 给出本次采样估计的时龄范围。此项只辅助排查两块板的时钟差，不修改时钟、点云时间戳或运动准入判断。
 - 当 `rt/wirelesscontroller` 没有新数据时，只读页面可显示 `rt/lf/lowstate` 的 `wireless_remote` 按键值。该路径只识别本机实测的 40 字节、包头 `55 51` 格式。参见[宇树 SDK2 遥控器示例](https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/example/wireless_controller/wireless_controller.py)。低层状态可能重复上一个无线包，按键值 0 仅表示包中没有按键。它不计入 `controller` 采样数，也不会使能运动。
-- `check` 在 Orin 本地抽样 8 次，打印 JPEG 大小、状态和雷达摘要，视频不落盘、不上传。相机、状态、非空点云各至少 4 次合格才返回成功。手柄另列，未接收手柄时只能做只读联调。未标定时 `calibrated=false`、`block=readonly` 属于预期。
+- `check` 在 Orin 本地抽样 8 次，视频不落盘、不上传。相机和运动状态各至少 4 次合格即通过。`cloud=0`、`controller=0`、`calibrated=false` 都不影响结果。自检和只读模式会显示 `block=readonly`。
 - `probe` 建立临时反向隧道，输出 8 次 HTTP 往返时间。它验证两段转发同时可用。真实带宽和推理负载以接入后的 JPEG 往返、帧率及过期回执为准。探测结束后临时端口释放。
 
 ## 4　只读实机接入
@@ -171,40 +183,35 @@ source scripts/env.sh
 
 `smoke` 使用独立网关和登录密钥、真实 LightNav 服务、采集器的回放源及 Home10 #288 存档。可用 `GO2_FRAMES` 指向其他含小尺寸 JPEG 的目录。测试预期首个预测给出可预览轨迹。它检查配对、上传、回执、隐藏、恢复和结束。浏览器回归可在没有实机或配对中的用户使用工作台时运行 `DUPLEX_GO2_DEMO=1 bash scripts/webcheck.sh go2`。需要 ABotN 演练存档及视觉服务。
 
-## 6　受控运动的现场准入
+## 6　实机控制
 
-**默认关闭。** 以下路径只供经过现场验证的低速实验。软件中的超时、点云扇区和停止请求无法保证物理停车。进程崩溃、主机断电、传感器盲区、下落边缘、系统阻塞和 SDK 故障都可能绕过软件保护。本项目没有经过功能安全认证。类似的 [ROS 碰撞监测说明](https://github.com/ros-navigation/navigation2/blob/main/nav2_collision_monitor/README.md) 也区分了软件监测和独立安全措施。
+保持终端 A 的隧道开启。如果有只读会话，先在网页结束任务、断开设备。在 Mac 项目根目录执行以下命令。
 
-- 保证现场具有独立于 Mac、VPN、Orin 进程和网页的接管与停车方式。由有经验的人员按厂商规程验证失联停车、制动余量与手柄接管。只在平整、封闭、无人无障碍的受控区域测试，隔离楼梯、台阶和玻璃等风险。不存在独立停车条件时留在只读模式。
-- 使用已知距离的目标核验前后左右、里程计转向和姿态。验证激光坐标外参、地面高度、自身回波、时间同步、各方向覆盖和制动距离。扇区缺失会锁定，不能把未知区域填成远距离。机载保护使用固定平面高度带，不提供三维避障、规划绕障或跌落防护。
-- 确认当前固件、控制模式及 SDK2 高层控制接口可用，避免同时运行其他运动发布者。确认按住的手柄单键不会触发其他操作，验证摇杆回中。遥控器组合键或遥控模式可能改变运动状态。禁止猜测掩码或复制其他型号的模式值。
+```bash
+bash deploy/go2/mac.sh drive
+```
 
-只有完成现场测量与独立停车验证后，才在 Orin 配置目录从 `safety.example.json` 新建 `safety.json`。模板故意留空，已安装的采集器不会自行生成生效配置。完成数据后先重新运行 `check` 和 `shadow`，核对标定回波和时龄。
+1. 看到 `Paste single-use pairing code` 后，在网页点「配对 Orin」，将新码粘贴到终端。无需输入 `GO2 LIVE` 或编辑配置。
+2. 页面显示「实机控制」后，输入导航指令，点击「开始导航」并确认。配对本身不会发送运动请求。展开「运动与遥测」可以查看运动模式、请求速度和回执。
+3. 确保场地平整、周围无人且无障碍，保留独立停车手段。可参考[宇树运动示例](https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/example/go2/high_level/go2_sport_client.py)。网页暂停有网络延迟。**本程序不会根据雷达回波、手柄按键或摇杆状态停车。** 机器狗自身的遥控和固件行为取决于现场设备。
 
-| 参数 | 含义 |
+### 速度与停止
+
+[SDK2 的 SportClient.Move](https://github.com/unitreerobotics/unitree_sdk2_python/blob/814556d15970dd2ecf1c9984e845ca02ab07e206/unitree_sdk2py/go2/sport/sport_client.py) 接收 `vx`、`vy`、`vyaw`。Orin 根据相机源帧和最新里程计跟踪模型轨迹，约 25 Hz 调用 `Move(vx, 0.0, vyaw)`。默认前进上限 0.08 m/s，横向速度固定为 0，转向上限 0.18 rad/s。先转后走的轨迹只执行起始转向，再根据新画面更新建议。程序不主动站起或切换控制器。
+
+首次发送速度前先请求停止。暂停、断链、状态异常或轨迹过期时撤销输出，活动控制器调用 `StopMove()`。如果出现 `Local interlock latched`，查看终端和网页事件，处理故障后重新配对。`Move` 使用无回包请求，「已发速度请求」只表示调用成功。请现场确认实际运动和停车。
+
+| 程序核对项 | 行为 |
 |---|---|
-| `lidar.frame` | 实际点云的精确 frame_id。点云时间戳必须与 Orin 系统时间可比较且递增。 |
-| `lidar.xyz_m`、`lidar.rpy_rad` | 将传感器点转到以机身中心地面投影为原点的前左上坐标。以米和弧度填写，变换为 `Rz(yaw) Ry(pitch) Rx(roll) p + xyz`。 |
-| `lidar.height_band_m` | 保留的最低与最高离地高度，实测覆盖可能碰撞的身体与腿部范围。 |
-| `safety.controller` | 省略时使用 `standard`，要求原始模式匹配、错误码为零。可选的 `mcf` 仅支持已核实的 Go2 FreeWalk 字段映射，其他固件与模式保持锁定。 |
-| `safety.mode`、`safety.deadman_mask` | 经确认允许受控运动的高层状态值、专用单按键掩码。通过只读遥测观察。要求按键值完全一致，四轴绝对值均小于 0.09。 |
-| `clearance_m`、`speed_m_s`、`yaw_rad_s` | 均在 `safety` 内。任意扇区距原点小于等于净距即阻断。程序的净距下限 0.65 m、速度上限 0.15 m/s、角速度上限 0.35 rad/s 只是配置边界。根据实际尺寸、制动和误差选择更保守的数值。 |
-| `stopping_tested` | 经过真实独立停车验证的现场负责人才能将其设为 true。 |
+| 连接与相机 | 应答和相机采集距今均小于 400 ms，源建议帧小于 850 ms。速度授权窗口为 140 ms。这些时间窗无法保证物理停车距离。 |
+| 运动状态 | 使用最近 250 ms 内的状态和有效位姿。相对源位姿位移至多 0.20 m、偏航变化至多 0.40 rad。 |
+| 固件差异 | 默认按[宇树 ROS 2 状态字段](https://github.com/unitreerobotics/unitree_ros2#state-acquisition)识别错误码为零的站立、平衡站立与行走模式（0、1、3）。若收到 `mode=0, error_code=100`，会额外执行只读 `CheckMode()`，仅在 400 ms 内确认 `form="0", name="mcf"` 时按[社区记录的 MCF FreeWalk 映射](https://legion1581.github.io/unitree_webrtc_sdk/go2/sport/#current-motion-mode)处理。 |
 
-**MCF 兼容性**。[宇树 ROS 2 文档](https://github.com/unitreerobotics/unitree_ros2)按常规模式字段描述状态。[社区 MCF 资料](https://legion1581.github.io/unitree_webrtc_sdk/go2/sport/#current-motion-mode)将原始 `mode=0` 与 `error_code=100` 解释为 FreeWalk。该映射需要针对固件单独验证。MCF 配置只接受模式码 100，并由独立线程只读查询 `CheckMode()`。返回值必须为 Go2 的 `form="0"`、`name="mcf"`，从查询发起到使用结果须小于 400 ms。查询失败、超时或状态不匹配均阻断输出。不会自动切换机身控制器或沿用上一模式。
+### 可选设置与旧版升级
 
-**运动链路**。先结束并断开只读会话。现场负责人在 Mac 终端 B 主动执行 `bash deploy/go2/mac.sh drive`，在连接到 Orin 的交互终端完成二次确认，再使用新的配对码。网页应显示「实机控制」。保持现场监督和手柄使能，确认网页中的每次启动、恢复与目标变更。没有自动站起、自动解锁或断线重启逻辑。
+没有配置文件时使用上述默认值。如需调低速度，可参照[精简样例](../deploy/go2/safety.example.json)编辑 Orin 的 `~/.config/duplexnav-go2/safety.json`。程序继续读取已有的 `safety.speed_m_s`、`safety.yaw_rad_s`，以及显式指定的 `safety.controller` 和 `safety.mode`。如希望自动识别控制器，可省略后两项。
 
-Orin 本地用约 25 Hz 的独立计时线程核对建议来源帧和当前里程计，取前视点并限制前进和转向，禁止横移与后退。首次使能先请求停止。任一保护条件失效时，活动控制器撤销输出并尝试停止，故障锁定后要排查原因、重启采集器并重新配对。停止不能依赖浏览器。SDK2 的 [SportClient.Move](https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/unitree_sdk2py/go2/sport/sport_client.py) 使用无回包请求，界面「已发速度请求」只说明调用返回成功。请现场核对实际速度和停车。
-
-对先原地转向再行走的混合轨迹，跟踪器先检查起始点的朝向和首段位移是否一致。识别出原地转向时，本条建议只允许转向，平移需等待新画面和新建议。模型可能提前转弯，现场需核对预测动作和文字要求的顺序。
-
-| 机载保护 | 实现边界 |
-|---|---|
-| 连接与相机 | 应答和相机采集距今均小于 400 ms，源建议帧小于 850 ms。采图时刻取自拉取前，无法识别相机固件重复返回的旧图。 |
-| 运动状态与姿态 | 状态到达小于 250 ms，状态字段符合选定控制器的约束。相对源位姿位移至多 0.20 m、偏航变化至多 0.40 rad。 |
-| 雷达 | 已标定、同一坐标系、点云时龄小于 350 ms，全部 36 个扇区有有效回波且超过净距。 |
-| 手柄与输出 | 使能手柄样本小于 200 ms，速度授权窗口 140 ms。时间窗是程序拒绝过期请求的阈值，无法承诺实际停车距离或最大停车时间。 |
+旧版文件中的 `stopping_tested`、`safety.deadman_mask`、`safety.clearance_m` 不再使用。已有完整雷达标定只影响网页坐标显示。缺失或未填完时按原始坐标显示，无需测量安装高度或填写高度范围。
 
 ## 7　退出和排查
 
@@ -217,5 +224,5 @@ Orin 本地用约 25 Hz 的独立计时线程核对建议来源帧和当前里�
 | `Address already in use` | 在 Mac 用 `lsof -nP -iTCP:7861 -sTCP:LISTEN` 查已有转发。在 Orin 用 `ss -ltn` 检查 17861。仅关闭自己确认已结束的会话。 |
 | `remote port forwarding failed` 或登录成功但 `probe` 失败 | 先确认终端 A 存活、镜像内 `status` 正常，排查跳板机、转发授权和端口绑定。能 SSH 登录只说明命令通道可用。 |
 | 相机失败或状态为空 | 确认内部网卡、SDK 解释器、服务运行情况、固件和 DDS 设置，分别检查 JPEG 字节与运动状态。 |
-| 没有点云、坐标不符或扇区缺失 | 检查雷达电源、话题、ROS 工作区、QoS、点云时间和高度带。未完成标定时只做只读排查。 |
+| 没有点云、坐标不符或扇区缺失 | 仅影响雷达显示。按需检查雷达电源、话题、ROS 工作区、QoS 和点云时间。 |
 | 无法开始、输出锁定或推理暂停 | 展开详情和事件，检查 nav 服务、画面时龄、权限、传感器与回执。排查后人工恢复或重新配对。不要调整超时来掩盖传感器或链路故障。 |

@@ -121,10 +121,11 @@ const actions: Record<Cmd, string> = {
 const reason: Record<string, string> = {
   state: '运动状态超时',
   posture: '机器人状态异常',
-  scan: '点云未校准或超时',
-  coverage: '点云覆盖不足',
-  obstacle: '近处有障碍',
-  button: '等待手柄使能',
+  // Older collectors can still report these blocks until the next Mac install.
+  scan: '旧版 Orin 正在检查点云，请更新采集器',
+  coverage: '旧版 Orin 正在检查雷达覆盖，请更新采集器',
+  obstacle: '旧版 Orin 检测到近处障碍',
+  button: '旧版 Orin 正在检查手柄，请更新采集器',
   camera: '相机超时',
   trajectory: '轨迹不可执行',
   sdk: 'SDK 异常',
@@ -377,7 +378,7 @@ function Scope({ s }: { s: Snapshot | null }) {
                 : '机身里程计'
               : lidar
                 ? stale
-                  ? '等待新鲜点云'
+                  ? '暂无点云 · 可选'
                   : scan?.calibrated
                     ? '机身坐标系'
                     : '原始雷达坐标'
@@ -464,7 +465,7 @@ function Guide({
           ],
           [
             '安装并自检',
-            '同步采集器，检查相机、DDS 和雷达。如果提示缺少 unitree_sdk2py，请在 Mac 先执行 bash deploy/go2/mac.sh sdk。',
+            '检查相机和运动状态。雷达与手柄可选。若缺少 unitree_sdk2py，在 Mac 执行 bash deploy/go2/mac.sh sdk。',
             'bash deploy/go2/mac.sh install && bash deploy/go2/mac.sh check',
           ],
           [
@@ -476,6 +477,11 @@ function Guide({
             '只读取流',
             '确认双端转发可用，在提示处粘贴配对码。',
             'bash deploy/go2/mac.sh probe && bash deploy/go2/mac.sh shadow',
+          ],
+          [
+            '实机控制（可选）',
+            '先断开只读连接，再运行此命令并重新配对。无需填写 safety.json。雷达和手柄仅供显示，请准备独立停车手段。',
+            'bash deploy/go2/mac.sh drive',
           ],
         ].map(([title, desc, cmd], i) => (
           <section key={cmd}>
@@ -868,7 +874,7 @@ export function Go2({ health, notify }: { health: Health | null; notify: Notify 
               <p role="alert" className="g2-warning">
                 {blocked
                   ? reason[t?.block ?? ''] || '现场保护生效'
-                  : '实机运动已启用，现场人员须保持接管。网页暂停不能代替急停。'}
+                  : '雷达和手柄仅供显示。靠近障碍或松开按键不会触发本程序停车。'}
               </p>
             )}
             {hint && (
@@ -1046,7 +1052,7 @@ export function Go2({ health, notify }: { health: Health | null; notify: Notify 
             </div>
             <button className="g2-detail" aria-expanded={detail} onClick={() => toggle(!detail)}>
               <ShieldCheck size={16} />
-              {live ? '现场保护' : '运动输出已锁定'}
+              {live ? '运动与遥测' : '运动输出已锁定'}
               <span>
                 {detail ? '收起' : '详情'} {detail ? '−' : '+'}
               </span>
@@ -1132,7 +1138,7 @@ export function Go2({ health, notify }: { health: Health | null; notify: Notify 
           <p>
             {modal.op === 'disconnect'
               ? '断开会终止当前任务、释放控制权并清除实时画面。重新接入设备需要新的配对码。'
-              : '确认现场具备独立停车手段、周围无人员和障碍，且操作者正在监督。此操作可能引起机器狗运动。'}
+              : '此操作可能让机器狗移动。雷达和手柄仅供显示，请确认周围无人、无障碍，并能独立停车。'}
           </p>
           <div className="dialog-buttons">
             <button className="secondary" onClick={() => confirm(null)}>

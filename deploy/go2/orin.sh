@@ -11,14 +11,13 @@ if [[ $action == install || $action == sdk ]]; then
   printf '%s\n' unknown > "$revision_file"
   mkdir -p "$conf"
   [[ -f "$conf/orin.env" ]] || cp orin.example "$conf/orin.env"
-  [[ -f "$conf/safety.example.json" ]] || cp safety.example.json "$conf/"
   echo "设置目录 $conf"
 fi
 SDK_PYTHON=/usr/bin/python3
 ROS_PYTHON=/usr/bin/python3
-if [[ -f /opt/ros/foxy/setup.bash ]]; then source /opt/ros/foxy/setup.bash; fi
+if [[ -r /opt/ros/foxy/setup.bash ]]; then source /opt/ros/foxy/setup.bash || echo 'Foxy 初始化失败，雷达显示可能不可用' >&2; fi
 if [[ -r "$conf/orin.env" ]]; then source "$conf/orin.env"; fi
-if [[ -n $UNITREE_SETUP ]]; then source "$UNITREE_SETUP"; fi
+if [[ -n $UNITREE_SETUP ]]; then source "$UNITREE_SETUP" || echo 'ROS 工作区初始化失败，请检查 UNITREE_SETUP' >&2; fi
 if [[ $action == doctor ]]; then
   echo "Orin · DuplexNav $(cat "$revision_file" 2>/dev/null || echo '未安装')"
   uname -sm
@@ -53,7 +52,7 @@ try:
     import cv2, numpy
     from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
     from unitree_sdk2py.go2.video.video_client import VideoClient
-    from unitree_sdk2py.idl.unitree_go.msg.dds_ import SportModeState_, WirelessController_
+    from unitree_sdk2py.idl.unitree_go.msg.dds_ import SportModeState_
 except Exception as exc:
     raise SystemExit("%s · %s: %s" % (sys.executable, type(exc).__name__, exc))
 if sys.version_info < (3, 8):
@@ -94,9 +93,13 @@ resolve_sdk() {
 }
 
 failure=0
-if [[ $action == doctor || $action == install || $action == sdk ]]; then
-  "$ROS_PYTHON" -c 'import rclpy,numpy; from sensor_msgs.msg import PointCloud2; print("ROS PointCloud2 OK")' ||
-    { echo '请检查 Foxy 环境和 orin.env 的 ROS_PYTHON' >&2; failure=1; }
+if [[ -n $CLOUD_TOPIC ]]; then
+  if ! "$ROS_PYTHON" -c 'import rclpy,numpy; from sensor_msgs.msg import PointCloud2' 2>/dev/null; then
+    echo '跳过可选雷达显示。如需点云，请检查 Foxy 环境和 orin.env 的 ROS_PYTHON' >&2
+    CLOUD_TOPIC=''
+  elif [[ $action == doctor || $action == install || $action == sdk ]]; then
+    echo 'ROS PointCloud2 OK'
+  fi
 fi
 if ! resolve_sdk; then
   echo "SDK2 不可用。请检查 $conf/orin.env 中的 SDK_PYTHON，或在 Mac 上执行 bash deploy/go2/mac.sh sdk" >&2

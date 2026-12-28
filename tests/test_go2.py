@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from starlette.websockets import WebSocketDisconnect
 
-from adapters.go2 import agent
+from adapters.go2 import agent, sensors
 from adapters.go2.control import LocalControl, Safety, Velocity, follow
 from adapters.go2.lidar import cloud, validate
 from adapters.go2.policy import FieldPolicy
@@ -33,7 +33,7 @@ from gateway.app import create_app
 from gateway.go2 import PROTOCOL, Action, Hello, Hub, Sample
 from nav.lightnav import Prediction
 
-LIMITS = Safety(3, 8, 0.8, 0.1, 0.2)
+LIMITS = Safety(speed_m_s=0.1, yaw_rad_s=0.2, controller="standard", mode=3)
 POSE = [0.0, 0.0, 0.0]
 POINTS = [[0.1 * i, 0.0, 0.0] for i in range(1, 11)]
 HELLO = dict(protocol=PROTOCOL, mode="shadow", interface="test", camera="pinhole")
@@ -114,10 +114,7 @@ class FakeMotor:
 
 
 def fresh(ctrl):
-    now = ctrl.clock()
-    ctrl.scan = dict(t=now, valid=True, ranges=[2.0] * 36, frame="test")
-    ctrl.state = dict(t=now, pose=POSE, speed=POSE, error=0, mode=LIMITS.mode)
-    ctrl.remote = (now, True, LIMITS.deadman_mask)
+    ctrl.state = dict(t=ctrl.clock(), pose=POSE, speed=POSE, error=0, mode=LIMITS.mode)
 
 
 def proposal(seq=1, revision=0, points=POINTS):
@@ -153,17 +150,117 @@ def test_shadow_has_no_publisher_and_rejects_expired_frames():
         LocalControl(None, FakeMotor())
 
 
-def test_mcf_must_be_explicit_and_fresh():
+@pytest.mark.parametrize("mode", [0, 1, 3])
+def test_live_without_config_lidar_or_handset(mode):
+    c = LocalControl(Safety.from_config(None), FakeMotor(), clock=Clock())
+    fresh(c)
+    c.state["mode"] = mode
+    c.remember(1, c.clock(), POSE)
+    assert c.telemetry()["keys"] is None and not c.telemetry()["ranges"] and not c.block()
+    c.receive(proposal(), 1)
+    c.tick()
+    c.clock.now += 0.04
+    c.tick()
+    assert c.motor.sent == ["stop", (0.08, 0.0, 0.0)]
+    for keys in (8, 0, None):
+        c.remote = (c.clock(), keys) if keys is not None else None
+        c.scan = dict(t=c.clock(), valid=keys == 8, ranges=[0.05] + [None] * 35, frame="raw")
+        c.clock.now += 0.04
+        c.tick()
+        assert c.telemetry()["keys"] == keys and not c.block()
+        assert c.motor.sent[-1] == (0.08, 0.0, 0.0) and c.armed
+    c.stop()
+    assert c.motor.sent[-1] == "stop"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_drive_cli_uses_sdk_without_optional_inputs(tmp_path, monkeypatch, legacy):
+    motor = FakeMotor()
+    topics = {}
+    video = SimpleNamespace(Init=lambda: None, SetTimeout=lambda _: None)
+    channel = SimpleNamespace(
+        ChannelFactoryInitialize=lambda domain, nic: None,
+        ChannelSubscriber=lambda name, kind: SimpleNamespace(
+            Init=lambda fn: topics.update({name: fn}), Close=lambda: topics.pop(name)
+        ),
+    )
+    for module, stub in {
+        "core.channel": channel,
+        "go2.video.video_client": SimpleNamespace(VideoClient=lambda: video),
+        "idl.unitree_go.msg.dds_": SimpleNamespace(SportModeState_=object),
+    }.items():
+        monkeypatch.setitem(sys.modules, "unitree_sdk2py." + module, stub)
+    monkeypatch.setattr(sensors, "motion_client", lambda: motor)
+    monkeypatch.setattr(agent.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(agent.socket, "if_nameindex", lambda: [(1, "test")])
+    monkeypatch.setattr(agent.getpass, "getpass", lambda _: "x" * 24)
+    monkeypatch.setattr(agent, "open_link", lambda *args: io.StringIO())
+    argv = ["agent", "--interface", "test", "--drive"]
+    if legacy:
+        settings = tmp_path / "safety.json"
+        settings.write_text(
+            json.dumps(
+                dict(
+                    stopping_tested=False,
+                    lidar={"frame": "", "height_band_m": [None, None]},
+                    safety=dict(mode=None, deadman_mask=None, clearance_m=0.9, speed_m_s=0.06),
+                )
+            )
+        )
+        argv.extend(["--config", str(settings), "--ros-python", str(tmp_path / "absent")])
+    else:
+        argv.extend(["--cloud", ""])
+    monkeypatch.setattr(sys, "argv", argv)
+
+    def exercise(source, link, hello):
+        assert hello["mode"] == "live" and source.cloud_process is None
+        assert set(topics) == {"rt/sportmodestate", "rt/lf/sportmodestate"}
+        topics["rt/sportmodestate"](
+            SimpleNamespace(
+                stamp=SimpleNamespace(sec=1, nanosec=0),
+                position=POSE,
+                velocity=POSE,
+                imu_state=SimpleNamespace(rpy=POSE),
+                yaw_speed=0,
+                mode=3,
+                error_code=0,
+            )
+        )
+        c = source.ctrl
+        c.remember(1, c.clock(), POSE)
+        c.receive(proposal(), 1)
+        c.tick()
+        c.tick()
+
+    monkeypatch.setattr(agent, "stream", exercise)
+    agent.main()
+    assert not topics
+    assert motor.sent == ["stop", (0.06 if legacy else 0.08, 0.0, 0.0), "stop"]
+
+
+def test_check_needs_only_camera_and_state(monkeypatch):
+    monkeypatch.setattr(agent, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(agent, "report_controller", lambda *args: None)
+    c = LocalControl(clock=Clock())
+    source = SimpleNamespace(ctrl=c, preview=None, image=lambda: b"jpg")
+    fresh(c)
+    agent.check(source)
+    c.state = None
+    with pytest.raises(SystemExit, match="SportModeState"):
+        agent.check(source)
+
+
+def test_mcf_requires_fresh_query():
     clock = Clock()
     for controller, mode in [("mcf", 0), ("mcf", 3), ("mcf", 1005), ("unknown", 100)]:
         with pytest.raises(ValueError):
-            Safety(mode, 8, 0.8, 0.1, 0.2, controller=controller)
+            Safety(mode=mode, controller=controller)
     standard = LocalControl(LIMITS, FakeMotor(), clock=clock)
     fresh(standard)
     standard.state.update(mode=0, error=100)
     standard.mcf_checked_at = clock()
     assert standard.block() == "posture"
-    c = LocalControl(Safety(100, 8, 0.8, 0.1, 0.2, controller="mcf"), FakeMotor(), clock=clock)
+    c = LocalControl(Safety(controller="mcf"), FakeMotor(), clock=clock)
     fresh(c)
     c.state.update(mode=0, error=100)
     c.remember(1, clock(), POSE)
@@ -185,63 +282,43 @@ def test_mcf_must_be_explicit_and_fresh():
     assert c.motor.sent == []
 
 
+@pytest.mark.parametrize("controller", ["auto", "mcf"])
 @pytest.mark.parametrize(
-    "loss, reason",
-    [
-        ("controller", "posture"),
-        ("invalid_mode", "posture"),
-        ("changed_code", "posture"),
-        ("expired_query", "posture"),
-        ("clock", "scan"),
-        ("blind_sector", "coverage"),
-        ("obstacle", "obstacle"),
-        ("remote", "button"),
-    ],
+    "loss", ["controller", "invalid_mode", "changed_code", "zero_code", "expired_query"]
 )
-def test_mcf_command_and_fail_closed(loss, reason):
+def test_mcf_command_and_fail_closed(controller, loss):
     clock = Clock()
-    c = LocalControl(Safety(100, 8, 0.8, 0.1, 0.2, controller="mcf"), FakeMotor(), clock=clock)
+    c = LocalControl(Safety(controller=controller), FakeMotor(), clock=clock)
     fresh(c)
     c.state.update(mode=0, error=100)
-    c.mcf_checked_at = confirm_mcf(
-        SimpleNamespace(CheckMode=lambda: (0, {"name": "mcf", "form": "0"})), clock
-    )
+    query = SimpleNamespace(CheckMode=lambda: (0, {"name": "mcf", "form": "0"}))
+    c.record_mcf(confirm_mcf(query, clock))
     c.remember(1, clock(), POSE)
     c.receive(proposal(), 1)
     c.tick()
     clock.now += 0.04
     c.tick()
-    assert c.motor.sent == ["stop", (0.1, 0, 0)]
+    assert c.motor.sent == ["stop", (0.08, 0, 0)]
     if loss == "controller":
         c.mcf_checked_at = -math.inf
     elif loss == "invalid_mode":
         c.state["mode"] = 3
     elif loss == "changed_code":
         c.state["error"] = 1005
+    elif loss == "zero_code":
+        c.state["error"] = 0
     elif loss == "expired_query":
         c.mcf_checked_at -= 0.5
-    elif loss == "clock":
-        c.scan.update(valid=False, source_age_s=180)
-    elif loss == "blind_sector":
-        c.scan["ranges"][0] = None
-    elif loss == "obstacle":
-        c.scan["ranges"][1] = 0.3
-    elif loss == "remote":
-        c.remote = None
     clock.now += 0.04
     c.tick()
-    assert c.trip == reason and not c.armed and c.motor.sent[-1] == "stop"
+    assert c.trip == "posture" and not c.armed and c.motor.sent[-1] == "stop"
 
 
 @pytest.mark.parametrize(
     "fault",
     [
-        "button",
-        "obstacle",
         "state",
         "posture",
-        "scan",
-        "coverage",
         "link",
         "expired",
         "camera",
@@ -253,18 +330,10 @@ def test_mcf_command_and_fail_closed(loss, reason):
 def test_live_trip_latched_even_after_recovery(fault):
     c = moving()
     c.clock.now += 0.04
-    if fault == "button":
-        c.remote = (c.clock(), False, 0)
-    elif fault == "obstacle":
-        c.scan["ranges"][30] = 0.45
-    elif fault == "state":
+    if fault == "state":
         c.state["t"] -= 0.3
     elif fault == "posture":
         c.state["error"] = 1
-    elif fault == "scan":
-        c.scan["valid"] = False
-    elif fault == "coverage":
-        c.scan["ranges"][6] = None
     elif fault == "link":
         c.last_rx -= 0.4
     elif fault == "expired":
@@ -304,9 +373,14 @@ def test_follow_compensates_and_refuses_reverse():
     assert follow(POINTS, POSE, [0.18, 0, 0], LIMITS) == Velocity()
     with pytest.raises(ValueError):
         follow(POINTS, POSE, [1, 0, 0], LIMITS)
-    for mask in [0, 3, False, 65536]:
-        with pytest.raises(ValueError):
-            Safety(3, mask, 1, 0.1, 0.2)
+
+
+@pytest.mark.parametrize("value", [0, -1, True, math.nan, math.inf, 0.5])
+def test_invalid_motion_limits(value):
+    with pytest.raises(ValueError):
+        Safety(speed_m_s=value)
+    with pytest.raises(ValueError):
+        Safety(yaw_rad_s=value)
 
 
 @pytest.mark.parametrize("sign", [-1, 1])
@@ -337,9 +411,9 @@ def test_turn_then_walk_tracks_only_the_stationary_prefix(sign):
     c.clock.now += 0.04
     c.tick()
     assert c.motor.sent == ["stop", (0, 0, sign * LIMITS.yaw_rad_s)]
-    c.scan["ranges"][18] = None
+    c.last_camera -= 0.5
     c.tick()
-    assert c.trip == "coverage" and c.motor.sent[-1] == "stop"
+    assert c.trip == "camera" and c.motor.sent[-1] == "stop"
 
 
 @pytest.mark.parametrize(
@@ -497,13 +571,14 @@ def test_orin_missing_sdk_and_repair(tmp_path, monkeypatch):
     base.mkdir(parents=True)
     config = tmp_path / ".config/duplexnav-go2"
     config.mkdir(parents=True)
-    settings = f"SDK_PYTHON='{sys.executable}'\nROS_PYTHON='{sys.executable}'\nexport PYTHONPATH='{tmp_path}/fake'\n"
+    settings = (
+        f"SDK_PYTHON='{sys.executable}'\nROS_PYTHON='{tmp_path}/absent'\n"
+        f"CLOUD_TOPIC='/utlidar/cloud'\nexport PYTHONPATH='{tmp_path}/fake'\n"
+    )
     (config / "orin.env").write_text(settings)
     for file in ("orin.sh", "safety.example.json"):
         shutil.copyfile(root / "deploy/go2" / file, base / file)
     for name, content in {
-        "fake/rclpy.py": "",
-        "fake/sensor_msgs/msg.py": "PointCloud2 = object",
         "fake/unitree_sdk2py.py": "raise ModuleNotFoundError('unitree_sdk2py')",
     }.items():
         target = tmp_path / name
@@ -523,7 +598,7 @@ def test_orin_missing_sdk_and_repair(tmp_path, monkeypatch):
         "sdk2/site/unitree_sdk2py/__init__.py": "",
         "sdk2/site/unitree_sdk2py/core/channel.py": "ChannelFactoryInitialize=ChannelSubscriber=object",
         "sdk2/site/unitree_sdk2py/go2/video/video_client.py": "VideoClient=object",
-        "sdk2/site/unitree_sdk2py/idl/unitree_go/msg/dds_.py": "SportModeState_=WirelessController_=object",
+        "sdk2/site/unitree_sdk2py/idl/unitree_go/msg/dds_.py": "SportModeState_=object",
         "adapters/go2/agent.py": "",
     }.items():
         target = base / name
@@ -537,6 +612,8 @@ def test_orin_missing_sdk_and_repair(tmp_path, monkeypatch):
     result = run("install", "abc123abc123")
     assert result.returncode == 0, result.stderr
     assert "SDK2 + OpenCV OK" in result.stdout
+    assert "跳过可选雷达显示" in result.stderr
+    assert not (config / "safety.json").exists()
     assert (base / "REVISION").read_text().strip() == "abc123abc123"
     assert (config / "orin.env").read_text() == settings
 
@@ -662,7 +739,7 @@ async def test_late_result_pause_tab_and_resume(tmp_path):
     send(4)
     await asyncio.wait_for(p.pending, 2)
     assert send(5)["plan"]["source"] == 4
-    assert not send(6, "obstacle")["run"] and not p.waiting
+    assert not send(6, "state")["run"] and not p.waiting
     assert not send(7)["run"]
     act("resume")
     hub.clock.now += 2

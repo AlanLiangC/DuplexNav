@@ -3,6 +3,7 @@
 UNITREE_SETUP=''
 # Empty = detect ONLY a directly connected 192.168.123.x route.
 DDS_NIC=''
+# Optional dashboard only. Set to '' to skip the ROS point cloud.
 CLOUD_TOPIC='/utlidar/cloud'
 CAMERA='pinhole'
 SDK_PYTHON='/usr/bin/python3'

@@ -10,7 +10,6 @@ import os
 import signal
 import socket
 import subprocess
-import sys
 import threading
 import time
 from collections import deque
@@ -82,7 +81,7 @@ def stream(source, link, hello, *, limit=None):
         while limit is None or seq < limit:
             captured = time.monotonic()
             state = ctrl.state
-            pose = state["pose"] if state and captured - state["t"] < 0.25 else None
+            pose = state["pose"] if state and captured - state["t"] < STATE_TTL else None
             jpeg = source.image()
             seq += 1
             frame = packet(ctrl, seq, captured, pose, jpeg, rtt)
@@ -206,7 +205,9 @@ def check(source):
             raw_times.append(scan["source_age_s"])
         counts["state"] += int(t["state_age"] is not None and t["state_age"] < STATE_TTL)
         counts["cloud"] += int(
-            t["scan_age"] is not None and t["scan_age"] < SCAN_TTL and any(p is not None for p in t["ranges"])
+            t["scan_age"] is not None
+            and t["scan_age"] < SCAN_TTL
+            and any(p is not None for p in t["ranges"])
         )
         counts["controller"] += int(t["keys"] is not None)
         print(json.dumps(t, allow_nan=False), flush=True)
@@ -222,8 +223,8 @@ def check(source):
             % (min(raw_times), max(raw_times), valid, len(raw_times))
         )
     print("Sensor check only. This does not authorize motion.")
-    if min(counts[k] for k in ("camera", "state", "cloud")) < 4:
-        raise SystemExit("Incomplete sensors. Check DDS_NIC, camera and ROS PointCloud2 topic.")
+    if min(counts["camera"], counts["state"]) < 4:
+        raise SystemExit("Incomplete sensors. Check DDS_NIC, camera and SportModeState.")
 
 
 def main():
@@ -236,26 +237,18 @@ def main():
     cli.add_argument("--ros-python", default="/usr/bin/python3")
     cli.add_argument("--camera", choices=["pinhole", "fisheye"], default="pinhole")
     cli.add_argument("--port", type=int, default=17861)
-    cli.add_argument("--config", type=Path, help="local measured extrinsics and safety limits")
+    cli.add_argument("--config", type=Path, help="optional motion limits and LiDAR display settings")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--frames", type=Path, help="replay a directory of JPEGs without importing SDK2")
     mode.add_argument("--check", action="store_true", help="local read-only checks without a cloud session")
-    mode.add_argument(
-        "--drive", action="store_true", help="requires local commissioning and held controller"
-    )
+    mode.add_argument("--drive", action="store_true", help="enable SDK2 motion for confirmed live tasks")
     args = cli.parse_args()
     interface = (args.interface or interface_for_robot()) if not args.frames else "replay"
     if not args.frames and interface not in {n for i, n in socket.if_nameindex()}:
         cli.error("select the internal DDS NIC with --interface after checking ip -br -4 addr")
     config = json.loads(args.config.read_text()) if args.config else None
     if args.drive:
-        if not sys.stdin.isatty() or not config:
-            cli.error("--drive requires an interactive terminal and --config")
-        if (
-            input("Verify clearance, manual takeover and independent stopping. Type GO2 LIVE: ")
-            != "GO2 LIVE"
-        ):
-            cli.error("live operation cancelled")
+        print("LIVE · LiDAR and radio are display only. Keep a separate stop available.", flush=True)
     mode_name = "replay" if args.frames else "live" if args.drive else "shadow"
     source = (
         Replay(args.frames)
