@@ -2,22 +2,19 @@
 # macOS /bin/bash 3.2. Keep robot and cloud SSH credentials on this Mac.
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./ssh_target.sh
 repo=$(cd ../.. && pwd -P)
 cmd=${1:-help}
 target='$HOME/.local/share/duplexnav-go2'
 wheel=websockets-13.1-py3-none-any.whl
 digest=a9a396a6ad26130cdae92ae10c36af09d9bfe6cafe69670fd3b6da9b07b4044f
 ssh_options=(-o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no)
-valid_host() {
-  [[ $1 =~ ^([a-zA-Z0-9_][a-zA-Z0-9._-]*@)?[a-zA-Z0-9_][a-zA-Z0-9._-]*$ ]] ||
-    { echo '请使用 SSH 别名或 用户名@主机。端口、跳板机等选项写入 ~/.ssh/config。' >&2; exit 2; }
-}
 case "$cmd" in
   setup)
-    read -rp '远程 GPU 的 SSH 别名或 用户名@主机 > ' gpu
-    valid_host "$gpu"
-    read -rp 'Orin 的 SSH 别名或 用户名@主机 > ' orin
-    valid_host "$orin"
+    read -rp 'GPU 的 SSH 别名或地址（例如 root@localhost:2223）> ' gpu
+    gpu=$(go2_ssh_destination "$gpu")
+    read -rp 'Orin 的 SSH 别名或 用户名@主机[:端口] > ' orin
+    orin=$(go2_ssh_destination "$orin")
     umask 077
     printf '%s\n%s\n' "$gpu" "$orin" > hosts.local
     echo '已保存到 deploy/go2/hosts.local。开启 VPN 后运行 bash deploy/go2/mac.sh doctor'
@@ -32,8 +29,8 @@ fi
 gpu=${GPU_SSH:-${gpu:-}}
 orin=${ORIN_SSH:-${orin:-}}
 if [[ -z $gpu || -z $orin ]]; then echo '先运行 bash deploy/go2/mac.sh setup'; exit 2; fi
-valid_host "$gpu"
-valid_host "$orin"
+gpu=$(go2_ssh_destination "$gpu")
+orin=$(go2_ssh_destination "$orin")
 revision=$(git -C "$repo" describe --always --abbrev=12 --match '' --dirty 2>/dev/null || echo unknown)
 if [[ ! $revision =~ ^[0-9a-f]{12,64}(-dirty)?$ ]]; then revision=unknown; fi
 echo "Mac · DuplexNav $revision"

@@ -6,6 +6,7 @@ import base64
 import io
 import math
 import os
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -217,12 +218,34 @@ def test_route_refuses_default_wifi(monkeypatch):
     assert agent.interface_for_robot() == "eth9"
 
 
+@pytest.mark.parametrize(
+    "destination, prefix",
+    [
+        ("root@localhost:2223", "ssh://root@localhost:2223"),
+        ("ssh root@localhost -p 2223", "ssh://root@localhost:2223"),
+        ("ssh -p 2223 root@localhost", "ssh://root@localhost:2223"),
+        ("gpu-test", "gpu-test:"),
+    ],
+)
+def test_clone_address(destination, prefix):
+    root = Path(__file__).resolve().parents[1]
+    cmd = subprocess.check_output(["bash", "scripts/go2.sh", "clone", destination], cwd=root, text=True)
+    assert shlex.split(cmd) == ["git", "clone", "--", prefix + str(root), "DuplexNav"]
+
+
+@pytest.mark.parametrize("destination", ["", "gpu:0", "gpu:65536", "-oProxyCommand=x", "gpu:22;echo"])
+def test_clone_rejects_invalid_addresses(destination):
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(["bash", "scripts/go2.sh", "clone", destination], cwd=root, capture_output=True)
+    assert result.returncode == 2 and not result.stdout
+
+
 def test_mac_install_uses_checkout_files_only(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     checkout = tmp_path / "Mac checkout"
     deploy = checkout / "deploy/go2"
     deploy.mkdir(parents=True)
-    for name in ("mac.sh", "orin.sh", "orin.example", "safety.example.json"):
+    for name in ("mac.sh", "ssh_target.sh", "orin.sh", "orin.example", "safety.example.json"):
         shutil.copyfile(root / "deploy/go2" / name, deploy / name)
     sources = ["adapters/__init__.py"] + [
         f"adapters/go2/{m}.py" for m in ("__init__", "agent", "control", "lidar", "sensors", "velocity")
@@ -230,14 +253,23 @@ def test_mac_install_uses_checkout_files_only(tmp_path, monkeypatch):
     (checkout / "adapters/go2").mkdir(parents=True)
     for name in sources:
         shutil.copyfile(root / name, checkout / name)
-    (deploy / "hosts.local").write_text("gpu-test\norin-test\n")
+    monkeypatch.delenv("GPU_SSH", raising=False)
+    monkeypatch.delenv("ORIN_SSH", raising=False)
+    subprocess.run(
+        ["bash", "deploy/go2/mac.sh", "setup"],
+        cwd=checkout,
+        input="ssh root@localhost -p 2223\norin-test\n",
+        text=True,
+        check=True,
+    )
+    assert (deploy / "hosts.local").read_text().splitlines() == ["ssh://root@localhost:2223", "orin-test"]
     (deploy / "safety.json").write_text("private")
     (checkout / "adapters/go2/policy.py").write_text("GPU only")
     wheel = "websockets-13.1-py3-none-any.whl"
     (deploy / wheel).touch()
     # Capture the exact tar stream while isolating the installer from the network.
     for name, command in {
-        "ssh": 'cat > "$TEST_STREAM"',
+        "ssh": 'printf "%s\\n" "$@" > "$TEST_STREAM.args"\ncat > "$TEST_STREAM"',
         "shasum": "cat >/dev/null",
         "curl": "exit 1",
     }.items():
@@ -247,7 +279,13 @@ def test_mac_install_uses_checkout_files_only(tmp_path, monkeypatch):
     stream = tmp_path / "stream.tar.gz"
     monkeypatch.setenv("TEST_STREAM", str(stream))
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    subprocess.run(
+        ["bash", "deploy/go2/mac.sh", "tunnel"], cwd=checkout, check=True, stdin=subprocess.DEVNULL
+    )
+    ssh_args = Path(str(stream) + ".args")
+    assert ssh_args.read_text().splitlines()[-1] == "ssh://root@localhost:2223"
     subprocess.run(["bash", "deploy/go2/mac.sh", "install"], cwd=checkout, check=True)
+    assert ssh_args.read_text().splitlines()[-2] == "orin-test"
     with tarfile.open(stream, "r:gz") as files:
         assert set(files.getnames()) == {*sources, "orin.sh", "orin.example", "safety.example.json", wheel}
         for name in sources:

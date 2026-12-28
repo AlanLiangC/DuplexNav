@@ -21,7 +21,7 @@ test('Go2 standby, onboarding, responsive layout and archive session', async ({ 
   }
   await page.setViewportSize({ width: 1440, height: 900 })
   await button(page, '接入指南').click()
-  await expect(page.getByText('bash scripts/go2.sh clone gpu-nav')).toBeVisible()
+  await expect(page.getByText('bash scripts/go2.sh clone root@localhost:2223')).toBeVisible()
   await expect(
     page.getByText('bash deploy/go2/mac.sh setup && bash deploy/go2/mac.sh doctor'),
   ).toBeVisible()

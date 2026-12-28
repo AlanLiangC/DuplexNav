@@ -3,12 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${1:-} == clone ]]; then
-    host=${2:-gpu-nav}
-    if [[ ! $host =~ ^[a-zA-Z0-9_][a-zA-Z0-9@._-]*$ ]]; then
-        echo '请提供 Mac 上的 SSH 别名或 用户名@镜像主机' >&2
-        exit 2
-    fi
-    printf 'git clone -- %q DuplexNav\n' "$host:$(git rev-parse --show-toplevel)"
+    source deploy/go2/ssh_target.sh
+    shift
+    host=$(go2_ssh_destination "$*")
+    if [[ $host != ssh://* ]]; then host="$host:"; fi
+    printf 'git clone -- %q DuplexNav\n' "$host$(git rev-parse --show-toplevel)"
     exit
 fi
 source scripts/env.sh
@@ -46,5 +45,5 @@ case ${1:-status} in
     done
     kill -0 "$server"
     "$py" scripts/go2_smoke.py smoke ;;
-  *) echo 'bash scripts/go2.sh up | status | url | clone [ssh-host] | smoke'; exit 2 ;;
+  *) echo 'bash scripts/go2.sh up | status | url | clone user@host[:port] | smoke'; exit 2 ;;
 esac

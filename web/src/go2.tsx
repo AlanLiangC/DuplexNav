@@ -450,19 +450,16 @@ function Guide({
         <div className="g2-version">
           <GitBranch size={15} /> GPU 网关 · {commit || '检测中'}
         </div>
-        <p>
-          在 GPU 项目根目录运行第一条命令，将 gpu-nav 换成 Mac 上的 SSH 别名。复制输出到 Mac
-          执行。已有同版仓库可直接从第二步开始。
-        </p>
+        <p>在 GPU 项目根目录运行第一条命令，复制输出到 Mac 执行。已有同版仓库可直接从第二步开始。</p>
         {[
           [
             '获取克隆命令',
-            '在 GPU 终端运行。完整说明见 docs/go2.md。',
-            'bash scripts/go2.sh clone gpu-nav',
+            '示例对应 ssh root@localhost -p 2223。其他连接请填实际地址或已配置的 SSH 别名。',
+            'bash scripts/go2.sh clone root@localhost:2223',
           ],
           [
             '检查环境',
-            '在 Mac 进入 DuplexNav 根目录，开启 VPN 并填写 SSH 主机。',
+            '在 Mac 进入 DuplexNav 根目录，保持 VPN 和 SSH 转发开启。依次输入 GPU 地址和 Orin 地址。',
             'bash deploy/go2/mac.sh setup && bash deploy/go2/mac.sh doctor',
           ],
           [

@@ -12,14 +12,16 @@
 bash scripts/go2.sh up
 bash scripts/go2.sh status
 bash scripts/go2.sh url
-bash scripts/go2.sh clone gpu-nav
+bash scripts/go2.sh clone root@localhost:2223
 ```
 
 第一条构建 Web 并复用或启动 LightNav、Qwen 视觉和单进程控制台。默认在 GPU 7 启动导航，GPU 4、5 启动视觉，可通过 `NAV_GPU`、`VISION_GPUS` 和 `VISION_TP` 调整。只需导航时也可用 `bash scripts/stack.sh up nav console`，保持「视觉复核」关闭。以 `status` 显示 `go2.v1` 为准。如控制台运行的是更新前代码，请先结束所有实机和仿真任务，再执行 `bash scripts/stack.sh down console` 和 `bash scripts/go2.sh up`。
 
 `url` 在镜像终端打印带私密密钥的登录链接。等 Mac 开启隧道后再用它登录，勿把链接发到聊天、工单或日志。登录后可直接访问 [Go2 实机](http://127.0.0.1:7861/#page=go2)。控制台和模型仅需要回环监听，不需要向公网开放端口。
 
-**从镜像克隆到 Mac**。将最后一条命令中的 `gpu-nav` 换成 Mac 上已验证的 SSH 别名或 `用户名@主机`。脚本只打印一条 `git clone` 命令，在 Mac 上执行该输出即可。这样 Mac 的 `origin` 就指向 GPU 镜像里的项目仓库。只同步 Git 已提交的内容，不会复制模型、运行存档、控制台密钥或未提交的改动。Mac 无需安装 GPU 和 Web 开发环境，Orin 无需克隆整个仓库。
+**从镜像克隆到 Mac**。如果在 Mac 上用 `ssh root@localhost -p 2223` 登录镜像，最后一条命令可以直接运行，也可用 `bash scripts/go2.sh clone "ssh root@localhost -p 2223"`。使用其他连接时填入实际的 `用户名@主机:端口` 或已配置的 SSH 别名。脚本只打印一条 `git clone` 命令，在 Mac 上执行该输出即可。这样 Mac 的 `origin` 就指向 GPU 镜像里的项目仓库。只同步 Git 已提交的内容，不会复制模型、运行存档、控制台密钥或未提交的改动。Mac 无需安装 GPU 和 Web 开发环境，Orin 无需克隆整个仓库。
+
+当 SSH 经过本地转发时，`localhost` 指 Mac。克隆、拉取和使用工作台期间须保持 2223 的转发进程开启。可先在 Mac 上执行 `ssh -p 2223 root@localhost` 确认连接。2223 是 SSH 登录端口，7861 是 Web 控制台端口，两者独立。
 
 **后续对齐**。在镜像里提交需要同步的改动。Mac 在同一个克隆目录执行 `git pull --ff-only`。如果 Mac 的 `origin` 已经指向其他仓库，可从上面打印的命令取出 SSH 仓库地址，使用 `git remote add gpu <SSH仓库地址>` 和 `git pull --ff-only gpu master`，保留原有远端。更新网关代码后，在镜像空闲时重启控制台。更新机载代码后在 Mac 重跑 `bash deploy/go2/mac.sh install` 和 `check`。
 
@@ -38,13 +40,13 @@ Go2 SDK2 / Foxy ◄──► Orin 127.0.0.1:17861
 
 两段连接都由 Mac 发起。Orin 不需要登录云端，也无需运行 VPN 或把 DDS 暴露在无线网络。两段隧道共用 Mac 的 7861 转发。对应 [OpenSSH 的本地和远端转发](https://man.openbsd.org/ssh.1)。若管理员只允许特定端口转发，分别核对 GPU 端的本地转发和 Orin 端的远端转发权限，确认 Orin 的 sshd 没有强制对外绑定转发端口。
 
-在 Mac 登录 VPN，同时保留 Wi-Fi。先分别 SSH 登录两台主机核对指纹和主机身份，确认 GPU 登录后确实位于运行网关的镜像网络空间。使用非默认端口、跳板机或专用密钥时，先在 Mac 的 `~/.ssh/config` 为两台主机定义别名。例子中的尖括号要替换为实际值。
+在 Mac 登录 VPN，同时保留 Wi-Fi。先分别 SSH 登录两台主机核对指纹和主机身份，确认 GPU 登录后确实位于运行网关的镜像网络空间。脚本直接支持指定端口。若使用跳板机、专用密钥或希望复用短别名，可在 Mac 的 `~/.ssh/config` 配置。只有定义了下方的 `Host gpu-nav`，才能使用 `gpu-nav` 代替地址。例子中的尖括号要替换为实际值。
 
 ```sshconfig
 Host gpu-nav
-    HostName <镜像地址>
-    User <镜像用户名>
-    Port <镜像SSH端口>
+    HostName localhost
+    User root
+    Port 2223
 
 Host go2-orin
     HostName <Orin无线IPv4地址>
@@ -60,7 +62,7 @@ bash deploy/go2/mac.sh doctor
 bash deploy/go2/mac.sh tunnel
 ```
 
-- `setup` 先输入 GPU 别名，再输入 Orin 别名。也可输入 `用户名@地址`。文件 `deploy/go2/hosts.local` 只保存这两行主机标识，Git 会忽略它。脚本也接受 `GPU_SSH` 和 `ORIN_SSH` 环境变量。
+- `setup` 先输入 GPU 地址（例如 `root@localhost:2223` 或 `ssh root@localhost -p 2223`），再输入 Orin 的 `用户名@无线地址`。两者均支持已定义的 SSH 别名和自定义端口。文件 `deploy/go2/hosts.local` 只保存这两行主机标识，Git 会忽略它。脚本也接受 `GPU_SSH` 和 `ORIN_SSH` 环境变量。
 - `doctor` 分别检查两个 SSH 目标、网关未登录响应、机载系统、内部路由、SDK2、ROS 2 与候选话题。出现 `gateway 401` 是未登录探测的预期结果，还需要 `status` 核实网关版本。
 - `tunnel` 在前台工作，保留终端 A。如果已经用 IDE 或 SSH 把同一镜像转发到 Mac 的 `127.0.0.1:7861`，跳过这条命令。不要重复绑定。休眠、关闭窗口或 VPN 断开会中断连接。
 
@@ -192,6 +194,7 @@ Orin 本地用约 25 Hz 的独立计时线程核对建议来源帧和当前里�
 
 | 现象 | 排查 |
 |---|---|
+| `Could not resolve hostname gpu-nav` | Mac 上没有可用的同名 SSH 别名。用实际地址重新生成克隆命令。如果已有仓库，确认 `git remote -v` 后用 `git remote set-url origin <正确的SSH仓库地址>` 修正地址。 |
 | 开 VPN 后无法 SSH 到 Orin | 在 Mac 执行 `route -n get <Orin地址>`，检查局域网是否可达及子网是否与 VPN 冲突。由管理员确认允许的局域网访问方式。 |
 | `Address already in use` | 在 Mac 用 `lsof -nP -iTCP:7861 -sTCP:LISTEN` 查已有转发。在 Orin 用 `ss -ltn` 检查 17861。仅关闭自己确认已结束的会话。 |
 | `remote port forwarding failed` 或登录成功但 `probe` 失败 | 先确认终端 A 存活、镜像内 `status` 正常，排查跳板机、转发授权和端口绑定。能 SSH 登录只说明命令通道可用。 |
